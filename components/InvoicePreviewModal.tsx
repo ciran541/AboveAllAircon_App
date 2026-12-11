@@ -94,6 +94,7 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
     cvAmount: Number(job?.cv_amount || 300),
     paymentCompany: 'Above All Aircon',
     hideMaterialsHeading: false,
+    hideWarranty: false,
     fullyPaid: isReceipt,
     finalPaymentCollected: existingFinalPayment,
     disclaimerText: `All aircon installation works are carried out in accordance to MOM & BCA safety rules & regulations.
@@ -383,6 +384,21 @@ Please observe if there are any water seepage for HDB installation without airco
                 <label style={labelStyle}>Materials <span style={{ fontWeight: 400, color: '#94a3b8' }}>(one per line → bullet points)</span></label>
                 <textarea value={materialsText} onChange={handleMaterialsChange} rows={5} style={inputStyle} />
               </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input
+                  type="checkbox"
+                  id="hideWarranty"
+                  name="hideWarranty"
+                  checked={data.hideWarranty}
+                  onChange={handleChange}
+                  style={{ width: 16, height: 16, cursor: 'pointer' }}
+                />
+                <label htmlFor="hideWarranty" style={{ ...labelStyle, marginBottom: 0, cursor: 'pointer' }}>
+                  Hide Warranty section
+                </label>
+              </div>
+
               <div>
                 <label style={labelStyle}>Warranty <span style={{ fontWeight: 400, color: '#94a3b8' }}>(one per line → bullet points)</span></label>
                 <textarea value={warrantyText} onChange={handleWarrantyChange} rows={4} style={inputStyle} />

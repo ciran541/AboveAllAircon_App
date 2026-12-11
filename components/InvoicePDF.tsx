@@ -402,6 +402,7 @@ export interface InvoiceData {
   cvAmount?: number;
   paymentCompany?: 'Above All Aircon' | 'Letswork';
   hideMaterialsHeading?: boolean;
+  hideWarranty?: boolean;    // When true: omits the whole Warranty section (heading + bullets)
   fullyPaid?: boolean;       // When true: shows PAID stamp + zero balance
   finalPaymentCollected?: number; // Amount collected as final balance payment
   disclaimerText?: string;   // Terms / disclaimer shown in bottom-left of table
@@ -564,11 +565,15 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
                     <Bullet key={i} text={m} />
                   ))}
 
-                  <View style={styles.spacer} />
-                  <Text style={styles.descItem}>Warranty</Text>
-                  {data.warranty.map((w, i) => (
-                    <Bullet key={i} text={w} />
-                  ))}
+                  {!data.hideWarranty && (
+                    <>
+                      <View style={styles.spacer} />
+                      <Text style={styles.descItem}>Warranty</Text>
+                      {data.warranty.map((w, i) => (
+                        <Bullet key={i} text={w} />
+                      ))}
+                    </>
+                  )}
                 </View>
                 <View style={styles.tdQty} />
                 <View style={styles.tdAmt} />
