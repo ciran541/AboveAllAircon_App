@@ -12,6 +12,7 @@
 
 import { SITE_VISIT_SLOTS, slotById } from "@/lib/availability";
 import { phoneMatchKey, formatForStorage } from "@/lib/phone";
+import { normalizeBrand } from "@/lib/brands";
 import { UNIT_TYPES, type UnitType } from "@/lib/constants";
 
 // ── Vocabulary ────────────────────────────────────────────────────────────────
@@ -243,7 +244,7 @@ export function parseSiteVisitRequest(body: unknown): ParseResult<SiteVisitBooki
     }
   }
 
-  const acBrand = str(input.ac_brand);
+  const acBrand = normalizeBrand(str(input.ac_brand));
   if (acBrand && acBrand.length > 80) {
     errors.push({ field: "ac_brand", message: "Must be 80 characters or fewer." });
   }

@@ -3,6 +3,8 @@ import { notFound } from 'next/navigation'
 import JobDetailClient from './JobDetailClient'
 import Link from 'next/link'
 import { getCachedStaffProfiles } from '@/lib/staffCache'
+import { getAuthUser } from '@/lib/auth'
+import { getJobQuote } from '@/app/services/quoteService'
 
 export default async function JobDetailPage({ params }: { params: { id: string } }) {
   const supabase = await createClient()
@@ -12,14 +14,12 @@ export default async function JobDetailPage({ params }: { params: { id: string }
   const adminClient = createAdminClient();
 
   // 1. Kick off all independent queries concurrently
-  const userPromise = supabase.auth.getUser();
+  // Shared with the layout's check; redirects to /login on its own.
+  const userPromise = getAuthUser();
   
   const jobPromise = supabase
     .from('jobs')
-    .select(`
-      *,
-      customers (id, name, phone, email, address, unit_type)
-    `)
+    .select('*')
     .eq('id', id)
     .single();
 
@@ -68,14 +68,15 @@ export default async function JobDetailPage({ params }: { params: { id: string }
 
   // 2. Await them all at once (huge latency drop)
   const [
-    { data: authData },
+    ,
     { data: job, error },
     { data: materials },
     staffProfiles,
     { data: syncIssues },
     { data: activity },
     { data: calendarLog },
-    { data: slotRemovals }
+    { data: slotRemovals },
+    quote
   ] = await Promise.all([
     userPromise,
     jobPromise,
@@ -85,6 +86,7 @@ export default async function JobDetailPage({ params }: { params: { id: string }
     activityPromise,
     calendarLogPromise,
     removalsPromise,
+    getJobQuote(id),
   ]);
 
   if (error || !job) {
@@ -155,17 +157,12 @@ export default async function JobDetailPage({ params }: { params: { id: string }
     .slice(0, 60);
 
   return (
-    <div style={{ padding: '24px 40px', background: '#f8fafc', minHeight: '100vh' }}>
-      <div style={{ marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '12px' }}>
-        <Link href="/dashboard/jobs" style={{ 
-          textDecoration: 'none', color: '#64748b', fontSize: '14px', fontWeight: 600,
-          display: 'flex', alignItems: 'center', gap: '6px'
-        }}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
-          Back to Pipeline
-        </Link>
-      </div>
-      
+    <div className="min-h-full bg-canvas px-7 py-5 xl:px-10">
+      <Link href="/dashboard/jobs" className="mb-4 inline-flex items-center gap-1.5 text-[13px] font-medium text-ink-muted hover:text-ink">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        All jobs
+      </Link>
+
       <JobDetailClient
         initialJob={enrichedJob}
         initialMaterials={materials || []}
@@ -173,6 +170,7 @@ export default async function JobDetailPage({ params }: { params: { id: string }
         initialSyncIssues={syncIssues || []}
         initialTimeline={timeline}
         initialCalendarRemovals={activeRemovals}
+        initialQuote={quote}
       />
     </div>
   )

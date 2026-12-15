@@ -17,7 +17,7 @@ Nothing about the existing calendar sync, reconciliation or alerting changed.
 | Staging / preview | `<STAGING_BASE_URL>` |
 
 Point the adapter at staging while you build. A booking made against production
-creates a real job, a real customer and a real Google Calendar event that a real
+creates a real job and a real Google Calendar event that a real
 engineer will see.
 
 Locally: `npm run dev` serves the same routes at `http://localhost:3000`.
@@ -270,7 +270,6 @@ rejected**.
     "idempotency_key": "b4f1e3a2-91d7-4c0a-8f2b-9d7a1c3e5b60",
     "created_at": "2026-08-19T06:32:11.482913+00:00",
     "customer": {
-      "id": "9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
       "name": "Tan Wei Ming",
       "phone": "91234567",
       "address": "Blk 123 Ang Mo Kio Ave 6, #08-123, Singapore 560123",
@@ -418,7 +417,7 @@ booking landed, in which case the retry returns it, or it didn't.
 
 | Assistant sends | Stored as | Accepted values |
 |---|---|---|
-| `customer.unit_type` | `customers.unit_type` | `hdb` → `Resale`, `bto` → `BTO`, `condo` → `Condo`, `landed` → `Landed` |
+| `customer.unit_type` | `jobs.customer_unit_type` | `hdb` → `Resale`, `bto` → `BTO`, `condo` → `Condo`, `landed` → `Landed` |
 | `service_type` | `jobs.service_type` | `new_installation` → `Installation`, `replacement` → `Installation`, `servicing` → `Servicing`, `repair` → `Repair` |
 | `source` | `jobs.source` | `WhatsApp`, `Website` |
 | `ac_brand` | `jobs.ac_brand` | **Free text**, ≤80 chars — no constraint in the database, and the existing data is a mess (`Starmex`, `starmex `, `Mitusbishi`). Send the brand the customer agreed, spelled properly. |
@@ -438,17 +437,16 @@ The app's own spellings (`Condo`, `Installation`, …) are also accepted, so a
 non-assistant caller isn't forced to speak the assistant's dialect.
 
 **Phone numbers.** `91234567`, `9123 4567`, `9123-4567`, `6591234567`,
-`+6591234567` and `+65 9123 4567` all identify the same customer and match the
-same existing `customers` row. Numbers are stored in the local 8-digit form the
-office is used to reading. Non-SG numbers are kept in full E.164 and matched on
+`+6591234567` and `+65 9123 4567` are all the same number. Numbers are stored
+in the local 8-digit form the office is used to reading. Non-SG numbers are kept in full E.164 and matched on
 all their digits, so an overseas number can't collide with a local one. Anything
 shorter than 8 digits is rejected rather than stored as junk.
 
-**Repeat customers.** Every booking looks the phone up before inserting, so a
-returning customer reuses their existing row instead of gaining a duplicate one.
-When the row already exists, a blank `address` or `unit_type` on it is filled in
-from the booking, but nothing already there is overwritten: what the office
-typed outranks what a chatbot was told.
+**Every booking is its own customer.** There is no customer record: the name,
+phone, address and unit type are stored on the job itself, so a second enquiry
+from the same number becomes a second job with its own details. (Since
+migration `20261214000000`; the receipt's `customer` object no longer has an
+`id`.)
 
 ## 9. `quoted_amount` is refused
 
@@ -548,8 +546,8 @@ values ('2027-01-01', 'New Year''s Day');
    Optionally set `BOOKING_BOT_USER_ID` to the id the script prints, which saves
    one lookup per cold start.
 4. **Verify**: `node scripts/booking-api-smoke.mjs --base=<url> --purge`. It
-   checks auth, validation, a real booking, idempotent replay, the
-   repeat-customer lookup, a Sunday refusal, concurrent booking of one slot,
+   checks auth, validation, a real booking, idempotent replay, a second
+   enquiry from the same number, a Sunday refusal, concurrent booking of one slot,
    that the job reached Google Calendar, reschedule, and cancel — then cleans up
    after itself.
 5. **Unit tests**: `npm test` (no database, no network).

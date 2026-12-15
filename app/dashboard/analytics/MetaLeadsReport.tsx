@@ -2,6 +2,9 @@
 
 import { useMemo } from 'react'
 import { JOB_STAGES, getStageDisplay, getSourceDisplay } from '@/lib/constants'
+import { Button } from '@/components/ui/Button'
+import { Card, CardHeader } from '@/components/ui/Card'
+import { EmptyState } from '@/components/ui/EmptyState'
 
 const SOURCE_LABEL = getSourceDisplay('Meta')
 
@@ -9,7 +12,8 @@ interface MetaLead {
   id: string
   created_at: string
   stage: string
-  customers: { name: string; phone: string | null } | { name: string; phone: string | null }[] | null
+  customer_name: string | null
+  customer_phone: string | null
 }
 
 interface MonthRow {
@@ -29,10 +33,6 @@ const CONFIRMED_FROM = 'Job Scheduled'
 
 function stageIndex(dbStage: string) {
   return JOB_STAGES.indexOf(getStageDisplay(dbStage) as any)
-}
-
-function customerOf(lead: MetaLead) {
-  return Array.isArray(lead.customers) ? lead.customers[0] : lead.customers
 }
 
 function isQualified(lead: MetaLead) {
@@ -63,10 +63,9 @@ const FILENAME_SLUG = SOURCE_LABEL.toLowerCase()
 function downloadCsv(filename: string, leads: MetaLead[]) {
   const header = ['Name', 'Phone', 'Created Date', 'Stage', 'Qualified (Site Visit Scheduled+)', 'Confirmed (Job Scheduled+)']
   const rows = leads.map(l => {
-    const c = customerOf(l)
     return [
-      c?.name ?? '',
-      c?.phone ?? '',
+      l.customer_name ?? '',
+      l.customer_phone ?? '',
       new Date(l.created_at).toLocaleDateString('en-SG'),
       l.stage,
       isQualified(l) ? 'Yes' : 'No',
@@ -104,61 +103,42 @@ export default function MetaLeadsReport({ leads }: { leads: MetaLead[] }) {
   }, [leads])
 
   return (
-    <div style={{ background: '#fff', border: '1px solid #e4e9f0', borderRadius: 12, padding: '18px 20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
-        <div>
-          <p style={{ fontSize: 13.5, fontWeight: 700, color: '#111827' }}>{SOURCE_LABEL} Lead Report</p>
-          <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>For sharing with the ad agency — by month</p>
-        </div>
-        {leads.length > 0 && (
-          <button
-            onClick={() => downloadCsv(`${FILENAME_SLUG}-leads-all.csv`, leads)}
-            style={{ padding: '7px 14px', borderRadius: 8, border: '1px solid #e2e8f0', background: '#fff', fontSize: 12.5, fontWeight: 600, color: '#374151', cursor: 'pointer' }}
-          >
-            Export All CSV
-          </button>
-        )}
-      </div>
-
+    <Card className="overflow-x-auto">
+      <CardHeader
+        title={`${SOURCE_LABEL} leads`}
+        subtitle="By month, for the ad agency."
+        actions={leads.length > 0 && <Button size="sm" onClick={() => downloadCsv(`${FILENAME_SLUG}-leads-all.csv`, leads)}>Download all (CSV)</Button>}
+      />
       {monthRows.length === 0 ? (
-        <div style={{ padding: '24px 0', textAlign: 'center', color: '#9ca3af', fontSize: 13 }}>
-          No {SOURCE_LABEL}-sourced leads yet. Tag a lead's source as "{SOURCE_LABEL}" to see it here.
-        </div>
+        <EmptyState compact title={`No ${SOURCE_LABEL} leads yet`}>Set a job&apos;s source to {SOURCE_LABEL} and it shows up here.</EmptyState>
       ) : (
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid #e4e9f0' }}>
-                {['Month', 'All Leads', 'Qualified (Site Visit Scheduled+)', 'Confirmed (Job Scheduled+)', 'Conversion', ''].map(h => (
-                  <th key={h} style={{ textAlign: h === 'Month' ? 'left' : 'center', padding: '8px 10px', fontSize: 11.5, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.03em' }}>{h}</th>
-                ))}
+        <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+          <thead className="border-y border-line bg-canvas/70 text-xs text-ink-muted">
+            <tr>
+              <th className="px-5 py-2.5 font-medium">Month</th>
+              <th className="px-4 py-2.5 text-right font-medium">Leads</th>
+              <th className="px-4 py-2.5 text-right font-medium" title="Reached Site Visit Scheduled or later">Qualified</th>
+              <th className="px-4 py-2.5 text-right font-medium" title="Reached Job Scheduled or later">Confirmed</th>
+              <th className="px-4 py-2.5 text-right font-medium" title="Confirmed out of all leads">Conversion</th>
+              <th className="w-24 px-5 py-2.5"><span className="sr-only">Download</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {monthRows.map(row => (
+              <tr key={row.key} className="border-b border-line/70 last:border-0">
+                <td className="px-5 py-2.5 font-medium text-ink">{row.label}</td>
+                <td className="px-4 py-2.5 text-right text-ink-soft tabular-nums">{row.all}</td>
+                <td className="px-4 py-2.5 text-right text-ink-soft tabular-nums">{row.qualified}</td>
+                <td className="px-4 py-2.5 text-right text-ink-soft tabular-nums">{row.confirmed}</td>
+                <td className="px-4 py-2.5 text-right font-medium text-ink tabular-nums">{row.all > 0 ? Math.round((row.confirmed / row.all) * 100) : 0}%</td>
+                <td className="px-5 py-2.5 text-right">
+                  <Button size="sm" variant="ghost" aria-label={`Download ${row.label} as CSV`} onClick={() => downloadCsv(`${FILENAME_SLUG}-leads-${row.key}.csv`, row.leads)}>CSV</Button>
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {monthRows.map(row => {
-                const rate = row.all > 0 ? Math.round((row.confirmed / row.all) * 100) : 0
-                return (
-                  <tr key={row.key} style={{ borderBottom: '1px solid #f3f4f6' }}>
-                    <td style={{ padding: '10px', fontWeight: 600, color: '#111827' }}>{row.label}</td>
-                    <td style={{ padding: '10px', textAlign: 'center' }}>{row.all}</td>
-                    <td style={{ padding: '10px', textAlign: 'center' }}>{row.qualified}</td>
-                    <td style={{ padding: '10px', textAlign: 'center' }}>{row.confirmed}</td>
-                    <td style={{ padding: '10px', textAlign: 'center', fontWeight: 700, color: rate >= 20 ? '#10b981' : '#f59e0b' }}>{rate}%</td>
-                    <td style={{ padding: '10px', textAlign: 'center' }}>
-                      <button
-                        onClick={() => downloadCsv(`${FILENAME_SLUG}-leads-${row.key}.csv`, row.leads)}
-                        style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e2e8f0', background: '#fff', fontSize: 12, fontWeight: 600, color: '#374151', cursor: 'pointer' }}
-                      >
-                        CSV
-                      </button>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </table>
       )}
-    </div>
+    </Card>
   )
 }

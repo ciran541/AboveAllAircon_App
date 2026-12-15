@@ -98,8 +98,7 @@ function num(value: number | null | undefined): number {
 }
 
 function customerNameOf(job: AttentionJob): string {
-  const customer = Array.isArray(job.customers) ? job.customers[0] : job.customers;
-  return customer?.name?.trim() || "Unknown customer";
+  return job.customer_name?.trim() || "Unknown customer";
 }
 
 function dayPhrase(days: number, suffix: string): string {

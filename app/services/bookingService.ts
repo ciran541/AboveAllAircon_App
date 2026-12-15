@@ -46,8 +46,8 @@ export const BOOKING_BOT_NAME = "AI Assistant";
 const BOOKING_JOB_SELECT =
   "id, stage, status, service_type, ac_brand, unit_count, " +
   "visit_date, visit_time, visit_phone, source, internal_notes, " +
-  "loss_reason, closed_at, created_at, created_by, customer_id, " +
-  "booking_idempotency_key, customers(id, name, phone, address, unit_type)";
+  "loss_reason, closed_at, created_at, created_by, booking_idempotency_key, " +
+  "customer_name, customer_phone, customer_address, customer_unit_type";
 
 // ── Bot identity ──────────────────────────────────────────────────────────────
 
@@ -100,13 +100,8 @@ async function fetchBookingJob(admin: AdminClient, jobId: string) {
   return data as any;
 }
 
-function customerOf(job: any) {
-  return Array.isArray(job?.customers) ? job.customers[0] : job?.customers;
-}
-
 /** The receipt the assistant gets back, and stores against the conversation. */
 export function serializeBooking(job: any, slot?: SiteVisitSlot) {
-  const customer = customerOf(job);
   const resolvedSlot = slot ?? (job.visit_time ? slotById(job.visit_time) : undefined);
   return {
     job_id: job.id,
@@ -124,15 +119,14 @@ export function serializeBooking(job: any, slot?: SiteVisitSlot) {
     internal_notes: job.internal_notes,
     idempotency_key: job.booking_idempotency_key,
     created_at: job.created_at,
-    customer: customer
-      ? {
-          id: customer.id,
-          name: customer.name,
-          phone: customer.phone,
-          address: customer.address,
-          unit_type: customer.unit_type,
-        }
-      : null,
+    // Contact details are stored on the job itself; there is no customer
+    // record (and so no customer id) any more.
+    customer: {
+      name: job.customer_name,
+      phone: job.customer_phone,
+      address: job.customer_address,
+      unit_type: job.customer_unit_type,
+    },
   };
 }
 

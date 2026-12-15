@@ -27,6 +27,12 @@ import {
   type SyncIntegration,
 } from "@/lib/syncProcessor";
 import { diffJob, affectsCalendar, CALENDAR_JOB_FIELDS, type FieldChange } from "@/lib/jobDiff";
+import { normalizeBrand } from "@/lib/brands";
+
+/** One spelling per brand, whichever screen the save came from. */
+function tidyUpdates<T extends Record<string, any>>(updates: T): T {
+  return "ac_brand" in updates ? { ...updates, ac_brand: normalizeBrand(updates.ac_brand) } : updates;
+}
 
 /** Invalidates all cached job data for a specific user + the admin dashboard. */
 export function invalidateJobCaches(userId?: string) {
@@ -190,7 +196,7 @@ export async function transitionStage(
 ): Promise<{ success?: boolean; error?: string } & SyncOutcome> {
   const supabase = await createClient();
   const dbStage = getStageDB(targetStage);
-  const payload = { stage: dbStage, ...updates };
+  const payload = { stage: dbStage, ...tidyUpdates(updates) };
 
   const before = await fetchCurrentJob(jobId, supabase);
 
@@ -198,7 +204,7 @@ export async function transitionStage(
     .from("jobs")
     .update(payload)
     .eq("id", jobId)
-    .select("*, customers(id, name, phone, address, unit_type)")
+    .select("*")
     .single();
 
   if (error) return { error: error.message };
@@ -227,12 +233,13 @@ export async function updateFields(
   const supabase = await createClient();
 
   const before = await fetchCurrentJob(jobId, supabase);
+  updates = tidyUpdates(updates);
 
   const { data, error } = await supabase
     .from("jobs")
     .update(updates)
     .eq("id", jobId)
-    .select("*, customers(id, name, phone, address, unit_type)")
+    .select("*")
     .single();
 
   if (error) return { error: error.message };
@@ -398,7 +405,7 @@ export async function deleteJob(
     .from("jobs")
     .select(
       "visit_event_id, job_event_id, second_visit_event_id, stage, service_type, " +
-        "visit_date, job_date, second_visit_date, quoted_amount, customers(name, phone)"
+        "visit_date, job_date, second_visit_date, quoted_amount, customer_name, customer_phone"
     )
     .eq("id", jobId)
     .single();
@@ -411,9 +418,8 @@ export async function deleteJob(
     { id: (job as any)?.second_visit_event_id, type: "second_visit" as const },
   ].filter((e) => e.id) as { id: string; type: "site_visit" | "job" | "second_visit" }[];
 
-  const customer = Array.isArray((job as any)?.customers)
-    ? (job as any).customers[0]
-    : (job as any)?.customers;
+  const customerName = (job as any)?.customer_name as string | null | undefined;
+  const customerPhone = (job as any)?.customer_phone as string | null | undefined;
 
   const { error } = await supabase.from("jobs").delete().eq("id", jobId);
   if (error) return { error: error.message };
@@ -432,7 +438,7 @@ export async function deleteJob(
       { field: "quoted_amount", from: (job as any)?.quoted_amount ?? null, to: null },
     ].filter((c) => c.from !== null),
     supabase,
-    customer?.name ? `${customer.name}${customer.phone ? ` (${customer.phone})` : ""}` : null
+    customerName ? `${customerName}${customerPhone ? ` (${customerPhone})` : ""}` : null
   );
 
   // Calendar cleanup runs *after* the response is sent, so the delete feels
@@ -452,18 +458,12 @@ export async function deleteJob(
 }
 
 /**
- * Creates a new job or updates an existing one.
- * Handles optional new-customer creation atomically.
+ * Creates a new job or updates an existing one. Customer contact details are
+ * plain columns on the job (customer_name, customer_phone, ...).
  * Queues Calendar/Sheets sync after the DB write.
  */
 export async function saveJob(
-  dataToSave: any,
-  newCustomerData?: {
-    name: string;
-    phone?: string | null;
-    address?: string | null;
-    unit_type?: string | null;
-  }
+  dataToSave: any
 ): Promise<{
   success?: boolean;
   savedJob?: any;
@@ -472,30 +472,12 @@ export async function saveJob(
   const supabase = await createClient();
 
   try {
-    let finalCustomerId = dataToSave.customer_id;
-
-    if (newCustomerData) {
-      const { data: newCust, error: custErr } = await supabase
-        .from("customers")
-        .insert([
-          {
-            name: newCustomerData.name,
-            phone: newCustomerData.phone ?? null,
-            address: newCustomerData.address ?? null,
-            unit_type: newCustomerData.unit_type ?? null,
-          },
-        ])
-        .select()
-        .single();
-
-      if (custErr) return { error: custErr.message };
-      finalCustomerId = newCust.id;
-    }
-
-    const payload = { ...dataToSave, customer_id: finalCustomerId };
+    // Never write the legacy link or a joined object back to the row.
+    const { customers: _joined, customer_id: _legacyId, ...rest } = dataToSave ?? {};
+    const payload = tidyUpdates(rest);
     let fullJob: any;
 
-    const JOB_SELECT_FULL = "id, stage, service_type, ac_brand, unit_count, visit_date, visit_time, job_date, job_time, second_visit_date, second_visit_time, payment_status, notes, labor_cost, quoted_amount, material_cost, priority, source, service_report_no, internal_notes, quoted_date, expiry_date, status, loss_reason, closed_at, created_at, deposit_amount, deposit_collected, cv_redeemed, cv_amount, final_payment_collected, quotation_breakdown, quotation_materials, quotation_warranty, engineer_name, visit_event_id, job_event_id, second_visit_event_id, customer_id, created_by, assigned_to, customers(id, name, phone, address, unit_type)";
+    const JOB_SELECT_FULL = "id, stage, service_type, ac_brand, unit_count, visit_date, visit_time, job_date, job_time, second_visit_date, second_visit_time, payment_status, notes, labor_cost, quoted_amount, material_cost, priority, source, service_report_no, internal_notes, quoted_date, expiry_date, status, loss_reason, closed_at, created_at, deposit_amount, deposit_collected, cv_redeemed, cv_amount, final_payment_collected, quotation_breakdown, quotation_materials, quotation_warranty, engineer_name, visit_event_id, job_event_id, second_visit_event_id, created_by, assigned_to, customer_name, customer_phone, customer_email, customer_address, customer_unit_type";
 
     let syncCalendar: boolean;
 
@@ -535,182 +517,97 @@ export async function saveJob(
   }
 }
 
-// ── Pipeline board reads ──────────────────────────────────────────────────────
+// ── Closing jobs as lost (and undoing it) ─────────────────────────────────────
 
 /**
- * Projected columns for a board/list card. Kept narrow deliberately — this
- * table is wide and holds several long text fields.
- * Keep in sync with the Job type in app/dashboard/jobs/JobsClient.tsx.
+ * Every column "mark as lost" touches, so an undo can put each back exactly.
+ * Also the whitelist for restoreJobs: nothing else can be written through it.
  */
-export const JOB_BOARD_SELECT = [
-  "id", "created_by", "assigned_to", "stage", "customer_id",
-  "service_type", "ac_brand", "unit_count",
-  "visit_date", "visit_time", "visit_phone",
-  "job_date", "job_time",
-  "second_visit_date", "second_visit_time",
-  "payment_status", "notes", "labor_cost", "quoted_amount", "material_cost",
-  "priority", "source", "service_report_no", "internal_notes",
-  "quoted_date", "expiry_date", "status", "loss_reason", "closed_at",
-  "created_at", "deposit_amount", "deposit_collected",
-  "cv_redeemed", "cv_amount", "final_payment_collected",
-  "quotation_breakdown", "quotation_materials", "quotation_warranty",
-  "engineer_name", "visit_event_id", "job_event_id", "second_visit_event_id",
-  "customers(id,name,phone,address,unit_type)",
-].join(",");
+const CLOSE_FIELDS = [
+  "status", "loss_reason", "closed_at",
+  "visit_date", "visit_time", "job_date", "job_time", "second_visit_date", "second_visit_time",
+  "internal_notes",
+] as const;
 
-/** Cards fetched per lane, per page. */
-export const BOARD_PAGE_SIZE = 10;
+export type JobSnapshot = { id: string; fields: Record<string, unknown> };
 
-/** The lanes the board loads, in pipeline order, as DB stage values. */
-export const BOARD_STAGES = [
-  "Site Visit Scheduled",
-  "Quotation Sent",
-  "Job Scheduled",
-  "In Progress",
-  "Second Visit",
-  "Job Done (Payment Pending)",
-  "Completed",
-];
-
-export interface BoardFilters {
-  q: string;
-  service: string;
-  source: string;
-  dateFrom: string;
-  dateTo: string;
-}
-
-export interface StagePage {
-  jobs: any[];
-  /** Rows matching the filters in this lane, ignoring the page window. */
-  total: number;
-}
-
-/**
- * Customers matching a free-text search. Job search spans two tables, and
- * PostgREST cannot OR across an embedded resource, so the customer ids are
- * resolved first and folded into the job query as an `in` clause.
- */
-async function matchingCustomerIds(supabase: SupabaseClient, q: string): Promise<string[]> {
-  if (!q) return [];
-  const { data } = await supabase
-    .from("customers")
-    .select("id")
-    .or(`name.ilike.%${q}%,phone.ilike.%${q}%,address.ilike.%${q}%`)
-    .limit(200);
-  return (data ?? []).map((c: any) => c.id);
-}
-
-/**
- * Applies the board's filters to a query. The stage is never applied here —
- * every board query is already scoped to a single lane.
- */
-function applyBoardFilters(query: any, filters: BoardFilters, customerIds: string[]) {
-  const { q, service, source, dateFrom, dateTo } = filters;
-
-  if (service && service !== "All") query = query.eq("service_type", service);
-  if (source && source !== "All") query = query.eq("source", source);
-
-  if (q) {
-    const orParts = [
-      `ac_brand.ilike.%${q}%`,
-      `service_report_no.ilike.%${q}%`,
-      `notes.ilike.%${q}%`,
-      `visit_phone.ilike.%${q}%`,
-    ];
-    if (customerIds.length > 0) orParts.push(`customer_id.in.(${customerIds.join(",")})`);
-    query = query.or(orParts.join(","));
+/** Runs fn over items, at most `limit` at a time. */
+async function inBatches<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  for (let i = 0; i < items.length; i += limit) {
+    results.push(...(await Promise.all(items.slice(i, i + limit).map(fn))));
   }
-
-  // Matches jobs where ANY of the three slot dates falls in the range.
-  if (dateFrom && dateTo) {
-    query = query.or(
-      `and(visit_date.gte.${dateFrom},visit_date.lte.${dateTo}),` +
-        `and(job_date.gte.${dateFrom},job_date.lte.${dateTo}),` +
-        `and(second_visit_date.gte.${dateFrom},second_visit_date.lte.${dateTo})`
-    );
-  } else if (dateFrom) {
-    query = query.or(
-      `visit_date.gte.${dateFrom},job_date.gte.${dateFrom},second_visit_date.gte.${dateFrom}`
-    );
-  } else if (dateTo) {
-    query = query.or(
-      `visit_date.lte.${dateTo},job_date.lte.${dateTo},second_visit_date.lte.${dateTo}`
-    );
-  }
-
-  return query;
-}
-
-/** One lane's page of cards, plus how many rows that lane really holds. */
-async function fetchStagePage(
-  supabase: SupabaseClient,
-  stage: string,
-  offset: number,
-  limit: number,
-  filters: BoardFilters,
-  customerIds: string[]
-): Promise<StagePage> {
-  const query = applyBoardFilters(
-    supabase
-      .from("jobs")
-      .select(JOB_BOARD_SELECT, { count: "exact" })
-      .eq("stage", stage)
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
-      .range(offset, offset + limit - 1),
-    filters,
-    customerIds
-  );
-
-  const { data, count, error } = await query;
-  if (error) throw new Error(error.message);
-  return { jobs: data ?? [], total: count ?? 0 };
+  return results;
 }
 
 /**
- * The board's initial load: the first page of every visible lane, in parallel.
- *
- * One query per lane rather than a single wide fetch. The old approach pulled
- * up to 300 rows in one go and sliced them per lane in the browser, so the
- * per-lane cap saved nothing on the wire — every card in every lane was
- * downloaded whether or not it was ever scrolled to.
+ * Marks open jobs as lost, the same way a cancelled booking is recorded
+ * (bookingService.cancelSiteVisit): status 'closed' + loss_reason + closed_at,
+ * dates cleared so their calendar events are removed, and what was scheduled
+ * written into internal_notes first. Returns snapshots for undo.
  */
-export async function fetchBoardColumns(
-  stages: string[],
-  filters: BoardFilters,
-  limit: number = BOARD_PAGE_SIZE
-): Promise<Record<string, StagePage>> {
+export async function closeJobsAsLost(
+  jobIds: string[],
+  reason: string
+): Promise<{ closed: JobSnapshot[]; skipped: number; failed: { id: string; error: string }[]; error?: string }> {
+  const cleanReason = reason.trim().slice(0, 200);
+  if (!cleanReason) return { closed: [], skipped: 0, failed: [], error: "Please give a reason." };
+  if (jobIds.length === 0) return { closed: [], skipped: 0, failed: [] };
+  if (jobIds.length > 200) return { closed: [], skipped: 0, failed: [], error: "Please close at most 200 jobs at a time." };
+
   const supabase = await createClient();
-  const customerIds = await matchingCustomerIds(supabase, filters.q);
+  const { data: rows, error } = await supabase
+    .from("jobs")
+    .select(["id", ...CLOSE_FIELDS].join(","))
+    .in("id", jobIds);
+  if (error) return { closed: [], skipped: 0, failed: [], error: error.message };
 
-  const pages = await Promise.all(
-    stages.map((stage) => fetchStagePage(supabase, stage, 0, limit, filters, customerIds))
-  );
+  const open = ((rows ?? []) as any[]).filter((r) => !r.status || r.status === "open");
+  const closedAt = new Date().toISOString();
+  const today = closedAt.slice(0, 10);
 
-  const columns: Record<string, StagePage> = {};
-  stages.forEach((stage, index) => {
-    columns[stage] = pages[index];
+  const outcomes = await inBatches(open, 5, async (row) => {
+    const slots = [
+      row.visit_date && `site visit ${row.visit_date}${row.visit_time ? ` ${row.visit_time}` : ""}`,
+      row.job_date && `job ${row.job_date}${row.job_time ? ` ${row.job_time}` : ""}`,
+      row.second_visit_date && `2nd visit ${row.second_visit_date}${row.second_visit_time ? ` ${row.second_visit_time}` : ""}`,
+    ].filter(Boolean);
+    const trail = `Marked lost ${today} (${cleanReason}).${slots.length ? ` Was scheduled: ${slots.join(", ")}.` : ""}`;
+
+    const result = await updateFields(row.id, {
+      status: "closed",
+      loss_reason: cleanReason,
+      closed_at: closedAt,
+      visit_date: null,
+      visit_time: null,
+      job_date: null,
+      job_time: null,
+      second_visit_date: null,
+      second_visit_time: null,
+      internal_notes: [row.internal_notes, trail].filter(Boolean).join("\n\n"),
+    });
+
+    const fields = Object.fromEntries(CLOSE_FIELDS.map((f) => [f, row[f] ?? null]));
+    return result.error
+      ? { ok: false as const, id: row.id as string, error: result.error }
+      : { ok: true as const, snapshot: { id: row.id as string, fields } };
   });
-  return columns;
+
+  return {
+    closed: outcomes.flatMap((o) => (o.ok ? [o.snapshot] : [])),
+    skipped: ((rows ?? []) as any[]).length - open.length,
+    failed: outcomes.flatMap((o) => (o.ok ? [] : [{ id: o.id, error: o.error }])),
+  };
 }
 
-/**
- * The next page for a single lane, for "Load more". Filters must match the
- * ones the initial load used or the offset walks a different result set.
- */
-export async function fetchStageJobs(
-  stage: string,
-  offset: number,
-  filters: BoardFilters,
-  limit: number = BOARD_PAGE_SIZE
-): Promise<{ jobs?: any[]; total?: number; error?: string }> {
-  try {
-    const supabase = await createClient();
-    const customerIds = await matchingCustomerIds(supabase, filters.q);
-    const page = await fetchStagePage(supabase, stage, offset, limit, filters, customerIds);
-    return { jobs: page.jobs, total: page.total };
-  } catch (err: any) {
-    return { error: err.message };
-  }
+/** Puts jobs back as they were before closeJobsAsLost (the Undo button). */
+export async function restoreJobs(snapshots: JobSnapshot[]): Promise<{ restored: number; failed: number }> {
+  const allowed = new Set<string>(CLOSE_FIELDS);
+  const outcomes = await inBatches(snapshots.slice(0, 200), 5, async (snapshot) => {
+    const fields = Object.fromEntries(Object.entries(snapshot.fields ?? {}).filter(([k]) => allowed.has(k)));
+    if (!snapshot.id || Object.keys(fields).length === 0) return false;
+    const result = await updateFields(snapshot.id, fields);
+    return !result.error;
+  });
+  return { restored: outcomes.filter(Boolean).length, failed: outcomes.filter((ok) => !ok).length };
 }

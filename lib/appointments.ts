@@ -75,7 +75,9 @@ export const JOB_APPOINTMENT_SELECT = [
   "job_time",
   "second_visit_date",
   "second_visit_time",
-  "customers(name,phone,address)",
+  "customer_name",
+  "customer_phone",
+  "customer_address",
 ].join(",");
 
 /**
@@ -114,10 +116,9 @@ export interface AppointmentJob {
   job_time?: string | null;
   second_visit_date?: string | null;
   second_visit_time?: string | null;
-  customers?:
-    | { name?: string | null; phone?: string | null; address?: string | null }
-    | { name?: string | null; phone?: string | null; address?: string | null }[]
-    | null;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  customer_address?: string | null;
 }
 
 export interface Appointment {
@@ -164,11 +165,6 @@ export function resolveAssignee(
 
 // ── Expansion ─────────────────────────────────────────────────────────────────
 
-/** Supabase returns an embedded one-to-one as either an object or a 1-element array. */
-function firstCustomer(customers: AppointmentJob["customers"]) {
-  return Array.isArray(customers) ? customers[0] : customers;
-}
-
 /** Empty strings are possible in these text columns; treat them as unset. */
 function trimOrNull(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
@@ -188,18 +184,17 @@ export function expandJobToAppointments(
   job: AppointmentJob,
   staffNames?: Map<string, string>
 ): Appointment[] {
-  const customer = firstCustomer(job.customers);
   const base = {
     jobId: job.id,
     stage: job.stage,
     serviceType: job.service_type ?? null,
     unitCount: job.unit_count ?? null,
     assignee: resolveAssignee(job, staffNames),
-    customerName: customer?.name?.trim() || "Unknown customer",
+    customerName: job.customer_name?.trim() || "Unknown customer",
     // visit_phone is the on-site contact for this specific visit, which is
     // not always the customer's own number.
-    customerPhone: trimOrNull(job.visit_phone) || customer?.phone || null,
-    customerAddress: customer?.address || null,
+    customerPhone: trimOrNull(job.visit_phone) || job.customer_phone || null,
+    customerAddress: job.customer_address || null,
   };
 
   const slots: { type: AppointmentType; date: string | null; time: string | null }[] = [

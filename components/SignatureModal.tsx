@@ -66,7 +66,7 @@ export default function SignatureModal({ isOpen, workerName, onClose, onSubmit }
     const { x, y } = getPos(e)
     ctx.beginPath()
     ctx.moveTo(x, y)
-    ctx.strokeStyle = '#0f172a'
+    ctx.strokeStyle = '#1f1b16'
     ctx.lineWidth = 2.5
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
@@ -126,14 +126,14 @@ export default function SignatureModal({ isOpen, workerName, onClose, onSubmit }
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
           <div>
-            <h3 style={{ fontSize: 18, fontWeight: 700, color: '#111827', marginBottom: 4 }}>Sign & Acknowledge</h3>
-            <p style={{ fontSize: 13, color: '#6b7280' }}>
-              <span style={{ fontWeight: 600, color: '#374151' }}>{workerName}</span> — Please sign below to acknowledge salary received
+            <h3 style={{ fontSize: 18, fontWeight: 700, color: '#1f1b16', marginBottom: 4 }}>Sign & Acknowledge</h3>
+            <p style={{ fontSize: 13, color: '#776f65' }}>
+              <span style={{ fontWeight: 600, color: '#3d3731' }}>{workerName}</span> — Please sign below to acknowledge salary received
             </p>
           </div>
           <button onClick={onClose} style={{
             width: 32, height: 32, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            background: '#f1f5f9', border: 'none', borderRadius: 8, cursor: 'pointer', color: '#64748b', flexShrink: 0,
+            background: '#f3f0ea', border: 'none', borderRadius: 8, cursor: 'pointer', color: '#776f65', flexShrink: 0,
           }}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
@@ -144,13 +144,13 @@ export default function SignatureModal({ isOpen, workerName, onClose, onSubmit }
         {/* Canvas area */}
         <div style={{
           position: 'relative', borderRadius: 14, overflow: 'hidden',
-          border: '2px dashed #cbd5e1', background: '#fafbfc',
+          border: '2px dashed #d9d1c4', background: '#fafbfc',
         }}>
           {/* Hint overlay */}
           {!hasDrawn && (
             <div style={{
               position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-              pointerEvents: 'none', color: '#94a3b8', fontSize: 14, fontWeight: 500, gap: 8,
+              pointerEvents: 'none', color: '#9c9488', fontSize: 14, fontWeight: 500, gap: 8,
             }}>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
@@ -180,11 +180,11 @@ export default function SignatureModal({ isOpen, workerName, onClose, onSubmit }
           {/* Signature line */}
           <div style={{
             position: 'absolute', bottom: 24, left: 32, right: 32,
-            height: 1, background: '#e2e8f0', pointerEvents: 'none',
+            height: 1, background: '#e8e2d8', pointerEvents: 'none',
           }} />
           <div style={{
             position: 'absolute', bottom: 8, left: 32,
-            fontSize: 9, color: '#cbd5e1', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px',
+            fontSize: 9, color: '#d9d1c4', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px',
             pointerEvents: 'none',
           }}>
             Signature
@@ -194,8 +194,8 @@ export default function SignatureModal({ isOpen, workerName, onClose, onSubmit }
         {/* Actions */}
         <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
           <button onClick={handleClear} style={{
-            flex: 1, padding: '11px', borderRadius: 10, border: '1.5px solid #e4e9f0',
-            background: '#fff', color: '#64748b', fontSize: 13.5, fontWeight: 600,
+            flex: 1, padding: '11px', borderRadius: 10, border: '1.5px solid #e8e2d8',
+            background: '#fff', color: '#776f65', fontSize: 13.5, fontWeight: 600,
             cursor: 'pointer', fontFamily: 'inherit', transition: 'all 0.15s',
             display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
           }}>
@@ -206,8 +206,8 @@ export default function SignatureModal({ isOpen, workerName, onClose, onSubmit }
           </button>
           <button onClick={handleSubmit} disabled={!hasDrawn} style={{
             flex: 2, padding: '11px', borderRadius: 10, border: 'none',
-            background: hasDrawn ? 'linear-gradient(135deg, #059669, #047857)' : '#e2e8f0',
-            color: hasDrawn ? '#fff' : '#94a3b8', fontSize: 13.5, fontWeight: 700,
+            background: hasDrawn ? 'linear-gradient(135deg, #059669, #047857)' : '#e8e2d8',
+            color: hasDrawn ? '#fff' : '#9c9488', fontSize: 13.5, fontWeight: 700,
             cursor: hasDrawn ? 'pointer' : 'not-allowed', fontFamily: 'inherit',
             transition: 'all 0.15s',
             display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,

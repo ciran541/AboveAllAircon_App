@@ -5,8 +5,10 @@
  * Import only from server components and API routes.
  */
 
+import { cache } from 'react'
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
+import { getCachedStaffProfiles } from '@/lib/staffCache'
 
 export type UserRole = 'admin' | 'staff'
 
@@ -24,26 +26,35 @@ export interface AuthUser {
  * profile row must never silently lock the real user out of admin surfaces.
  * (Staff accounts, if reintroduced, get role='staff' written explicitly in
  * profiles and are gated correctly regardless of this default.)
+ *
+ * Wrapped in React cache() so the layout and the page share one result per
+ * request — they used to each call the Supabase auth server and re-read the
+ * profile, two to three serial round trips on every navigation.
+ *
+ * getClaims() verifies the session JWT; with asymmetric signing keys it does
+ * so locally (no network), and otherwise it falls back to the auth server
+ * just like getUser(). The profile comes from the shared staff cache, which
+ * /api/users invalidates immediately whenever a role or name changes.
  */
-async function resolveAuthUser(): Promise<AuthUser | null> {
+const resolveAuthUser = cache(async (): Promise<AuthUser | null> => {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const { data, error } = await supabase.auth.getClaims()
+  const claims = data?.claims
 
-  if (!user) return null
+  if (error || !claims?.sub) return null
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role, full_name')
-    .eq('id', user.id)
-    .single()
+  const profiles = await getCachedStaffProfiles()
+  const profile = profiles.find((p: { id: string }) => p.id === claims.sub) as
+    | { role?: string | null; full_name?: string | null }
+    | undefined
 
   return {
-    id: user.id,
-    email: user.email ?? '',
+    id: claims.sub,
+    email: typeof claims.email === 'string' ? claims.email : '',
     role: (profile?.role as UserRole) ?? 'admin',
     fullName: profile?.full_name ?? '',
   }
-}
+})
 
 /**
  * Returns the currently authenticated user with their role.

@@ -18,7 +18,7 @@ export default function LogsLoading() {
       </div>
 
       {/* Table */}
-      <div style={{ background: "#fff", borderRadius: 12, border: "1px solid #e2e8f0", overflow: "hidden" }}>
+      <div style={{ background: "#fff", borderRadius: 12, border: "1px solid #e8e2d8", overflow: "hidden" }}>
         {Array.from({ length: 10 }).map((_, i) => (
           <div
             key={i}
@@ -28,7 +28,7 @@ export default function LogsLoading() {
               gap: 16,
               alignItems: "center",
               padding: "14px 16px",
-              borderTop: i === 0 ? "none" : "1px solid #f1f5f9",
+              borderTop: i === 0 ? "none" : "1px solid #f3f0ea",
             }}
           >
             <div className="skel skel-text-sm" style={{ width: "80%" }} />

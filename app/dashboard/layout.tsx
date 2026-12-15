@@ -1,38 +1,25 @@
-import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
+import { getAuthUser } from '@/lib/auth'
+import { getCachedAlertCount } from '@/lib/alertCount'
 import DashboardShell from './DashboardShell'
 import NavigationProgress from '@/components/NavigationProgress'
-import type { UserRole } from '@/lib/auth'
 
 export default async function DashboardLayout({
   children,
 }: {
   children: React.ReactNode
 }) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-
-  if (!user) {
-    redirect('/login')
-  }
-
-  const email = user.email ?? ''
-
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('full_name, role')
-    .eq('id', user.id)
-    .single()
-
-  const fullName = profile?.full_name ?? ''
-  // Admin-only app: a missing profile row must not silently downgrade a real
-  // user. Explicit role='staff' rows (if reintroduced) are still honored.
-  const role = (profile?.role as UserRole) ?? 'admin'
+  // Shared per request with the page below (see resolveAuthUser), so the
+  // layout and the page no longer each pay for their own auth round trip.
+  const [{ id, email, fullName, role }, alertCount] = await Promise.all([
+    getAuthUser(),
+    // Cached for a minute; failures are only worth a badge, not a fresh query per page.
+    getCachedAlertCount().catch(() => 0),
+  ])
 
   return (
     <>
       <NavigationProgress />
-      <DashboardShell email={email} fullName={fullName} role={role}>
+      <DashboardShell userId={id} email={email} fullName={fullName} role={role} alertCount={role === 'staff' ? 0 : alertCount}>
         {children}
       </DashboardShell>
     </>

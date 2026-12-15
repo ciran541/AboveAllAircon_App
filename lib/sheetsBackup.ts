@@ -27,12 +27,8 @@ const QUALIFIED_FROM = "Site Visit Scheduled";
 // Confirmed: lead reached "Job Scheduled" — quote accepted, job booked.
 const CONFIRMED_FROM = "Job Scheduled";
 
-/** Maps a raw job DB row (with joined customers) into a flat, ops-friendly payload. */
+/** Maps a raw job DB row into a flat, ops-friendly payload. */
 function buildPayload(job: any): Record<string, string> {
-  const customer = Array.isArray(job.customers)
-    ? job.customers[0]
-    : job.customers;
-
   // Compute remaining balance
   const quoted = parseFloat(job.quoted_amount ?? job.labor_cost ?? 0) || 0;
   const deposit = parseFloat(job.deposit_amount ?? 0) || 0;
@@ -42,10 +38,10 @@ function buildPayload(job: any): Record<string, string> {
 
   return {
     job_id: job.id ?? "",
-    customer_name: customer?.name ?? "",
-    contact: customer?.phone ?? "",
-    address: customer?.address ?? "",
-    unit_type: customer?.unit_type ?? "",
+    customer_name: job.customer_name ?? "",
+    contact: job.customer_phone ?? "",
+    address: job.customer_address ?? "",
+    unit_type: job.customer_unit_type ?? "",
     service_type: job.service_type ?? "",
     stage: job.stage ?? "",
     ac_brand: job.ac_brand ?? "",
@@ -108,14 +104,12 @@ export async function logJobToSheets(job: any): Promise<void> {
 export async function logMetaLeadToSheets(job: any): Promise<void> {
   if (!META_LEADS_WEBHOOK_URL || job?.source !== "Meta") return;
 
-  const customer = Array.isArray(job.customers) ? job.customers[0] : job.customers;
-
   const stageIdx = JOB_STAGES.indexOf(getStageDisplay(job.stage ?? "") as any);
 
   const payload = {
     job_id: job.id ?? "",
-    customer_name: customer?.name ?? "",
-    contact: customer?.phone ?? "",
+    customer_name: job.customer_name ?? "",
+    contact: job.customer_phone ?? "",
     stage: job.stage ?? "",
     qualified: stageIdx >= JOB_STAGES.indexOf(QUALIFIED_FROM) ? "Yes" : "No",
     confirmed: stageIdx >= JOB_STAGES.indexOf(CONFIRMED_FROM) ? "Yes" : "No",

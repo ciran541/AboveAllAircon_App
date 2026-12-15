@@ -44,7 +44,7 @@ const JOB_SYNC_SELECT =
   "visit_event_id, job_event_id, second_visit_event_id, " +
   "quoted_amount, labor_cost, deposit_amount, deposit_collected, cv_redeemed, cv_amount, " +
   "final_payment_collected, payment_status, engineer_name, created_at, " +
-  "customers(name, phone, address, unit_type)";
+  "customer_name, customer_phone, customer_address, customer_unit_type";
 
 function backoffMinutes(attempts: number): number {
   return Math.min(2 ** attempts, 30);
@@ -117,8 +117,15 @@ function removalApplies(removal: SlotRemoval | undefined, date: string | null): 
  */
 async function syncCalendarForJob(admin: AdminClient, jobId: string): Promise<void> {
   const job = await fetchJobForSync(admin, jobId);
-  const customers = Array.isArray(job.customers) ? job.customers[0] : job.customers;
-  const jobBase = { id: job.id, service_type: job.service_type, notes: job.notes, customers };
+  const jobBase = {
+    id: job.id,
+    service_type: job.service_type,
+    notes: job.notes,
+    customer_name: job.customer_name,
+    customer_phone: job.customer_phone,
+    customer_address: job.customer_address,
+    customer_unit_type: job.customer_unit_type,
+  };
 
   const schedule = [
     { type: "site_visit" as const, date: job.visit_date, time: job.visit_time, existingId: job.visit_event_id, col: "visit_event_id" },
@@ -343,7 +350,7 @@ export async function reconcileCalendar(
     .from("jobs")
     .select(
       "id, visit_date, visit_time, visit_event_id, job_date, job_time, job_event_id, " +
-        "second_visit_date, second_visit_time, second_visit_event_id, customers(name)"
+        "second_visit_date, second_visit_time, second_visit_event_id, customer_name"
     )
     .or(
       `visit_date.gte.${windowStartDate},job_date.gte.${windowStartDate},second_visit_date.gte.${windowStartDate}`
@@ -359,7 +366,6 @@ export async function reconcileCalendar(
   const jobsToHeal = new Set<string>();
 
   for (const job of (jobs as any[]) ?? []) {
-    const customer = Array.isArray(job.customers) ? job.customers[0] : job.customers;
     const slots = [
       { date: job.visit_date, time: job.visit_time, eventId: job.visit_event_id, type: "site_visit" as const },
       { date: job.job_date, time: job.job_time, eventId: job.job_event_id, type: "job" as const },
@@ -449,7 +455,7 @@ export async function reconcileCalendar(
         if (removalError) {
           issues.push({
             jobId: job.id,
-            customerName: customer?.name ?? null,
+            customerName: job.customer_name ?? null,
             eventType: slot.type,
             state,
             eventId: slot.eventId ?? null,
@@ -481,7 +487,7 @@ export async function reconcileCalendar(
 
       issues.push({
         jobId: job.id,
-        customerName: customer?.name ?? null,
+        customerName: job.customer_name ?? null,
         eventType: slot.type,
         state,
         eventId: slot.eventId ?? null,

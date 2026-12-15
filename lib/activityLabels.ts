@@ -34,6 +34,10 @@ export const FIELD_LABELS: Record<string, string> = {
   internal_notes: "Internal notes",
   status: "Status",
   loss_reason: "Loss reason",
+  whatsapp_sent: "WhatsApp opened",
+  quote_accepted: "Quote accepted online by",
+  quoted_date: "Quote date",
+  expiry_date: "Quote valid until",
 };
 
 const MONEY_FIELDS = new Set([

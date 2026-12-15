@@ -1,28 +1,56 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import InvoicePreviewModal from "@/components/InvoicePreviewModal";
+import dynamic from "next/dynamic";
+import { useToast } from "@/components/ui/Toast";
+import { Button } from "@/components/ui/Button";
+import { Card, CardHeader } from "@/components/ui/Card";
+import { Badge } from "@/components/ui/Badge";
+import { Modal } from "@/components/ui/Modal";
+import { Field, Input, Select } from "@/components/ui/Field";
+import { cn } from "@/components/ui/cn";
 import { SiteVisitModal, QuotationModal, WhatsAppTemplateModal, ConfirmJobModal, SecondVisitModal, CompleteJobModal } from "@/components/StageModals";
-import { updateJobFields, deleteJob as deleteJobAction, updateJobStage, retrySync, getJobSyncStatus, resolveCalendarRemoval } from "@/app/actions/jobActions";
-import { logJobMaterial, removeJobMaterial } from "@/app/actions/inventoryActions";
-import { updateCustomerDetails } from "@/app/actions/customerActions";
-import { JOB_STAGES as STAGES, getStageDisplay, getStageDB, UNIT_TYPES, LEAD_SOURCES, getSourceDisplay } from "@/lib/constants";
-import { TimePickerUncontrolled } from "@/components/TimePicker";
 import {
-  fieldLabel,
-  formatValue,
-  isNamedField,
-  CALENDAR_SLOT_LABELS,
-  CALENDAR_OP_LABELS,
-} from "@/lib/activityLabels";
+  updateJobFields,
+  deleteJob as deleteJobAction,
+  updateJobStage,
+  retrySync,
+  getJobSyncStatus,
+  resolveCalendarRemoval,
+  closeJobsAsLost,
+} from "@/app/actions/jobActions";
+import { logJobMaterial, removeJobMaterial } from "@/app/actions/inventoryActions";
+import { formatForStorage } from "@/lib/phone";
+import { AC_BRANDS } from "@/lib/brands";
+import { dateForCustomer, friendlyDateTime, friendlyDay } from "@/lib/friendlyDate";
+import { todayInBusinessTz } from "@/lib/appointments";
+import { balanceOf } from "@/lib/messageTemplates";
+import { JOB_STAGES as STAGES, getStageDisplay, getStageDB, UNIT_TYPES, LEAD_SOURCES, LOSS_REASONS, getSourceDisplay } from "@/lib/constants";
+import { CALENDAR_SLOT_LABELS } from "@/lib/activityLabels";
+import PostalLookup from "@/components/PostalLookup";
+import WhatsAppComposer from "@/components/WhatsAppComposer";
+import { STAGE_DOT, formatMoney } from "../jobDates";
+import { createQuoteLink } from "@/app/actions/quoteActions";
+import { quoteUrl, type QuoteLinkInput, type QuoteLinkState } from "@/lib/onlineQuote";
+import type { QuoteSummary } from "@/app/services/quoteService";
+import { EditableField, SlotField } from "./EditableField";
+import JobHistory, { type TimelineEntry } from "./JobHistory";
+
+// The invoice preview carries the whole PDF renderer (~1.5 MB). It loads on
+// first open instead of with every job page.
+const InvoicePreviewModal = dynamic(() => import("@/components/InvoicePreviewModal"), {
+  ssr: false,
+  loading: () => (
+    <div className="fixed inset-0 z-[1200] grid place-items-center bg-ink/40 font-medium text-white">Preparing document…</div>
+  ),
+});
 
 const SYNC_LABELS: Record<string, string> = {
-  calendar: "Google Calendar sync",
-  sheets: "Sheets backup sync",
-  meta_lead: "Meta lead sync",
+  calendar: "Google Calendar",
+  sheets: "Sheets backup",
+  meta_lead: "Ad agency leads sheet",
 };
 
 /**
@@ -36,194 +64,110 @@ type CalendarRemoval = {
   detectedAt: string;
 };
 
-type TimelineEntry =
-  | {
-      kind: "activity";
-      id: string;
-      at: string;
-      actorName: string | null;
-      action: string;
-      changes: { field: string; from: unknown; to: unknown }[];
-    }
-  | {
-      kind: "calendar";
-      id: string;
-      at: string;
-      eventType: string | null;
-      operation: string;
-      success: boolean;
-      error: string | null;
-    };
-
-/** One entry in the job history: a human change, or a calendar operation. */
-function TimelineRow({ entry }: { entry: TimelineEntry }) {
-  const when = new Date(entry.at).toLocaleString("en-SG", { dateStyle: "medium", timeStyle: "short" });
-
-  if (entry.kind === "calendar") {
-    const slot = entry.eventType ? CALENDAR_SLOT_LABELS[entry.eventType] ?? entry.eventType : null;
-    const label = CALENDAR_OP_LABELS[entry.operation] ?? entry.operation;
-    return (
-      <div style={{ display: "flex", gap: 12, padding: "10px 0", borderTop: "1px solid #f1f5f9" }}>
-        <span style={{ fontSize: 15, lineHeight: 1.4, width: 18, flexShrink: 0 }}>
-          {entry.success ? "📅" : "⚠️"}
-        </span>
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ fontSize: 13, color: entry.success ? "#475569" : "#b91c1c", fontWeight: entry.success ? 500 : 700 }}>
-            {label}
-            {slot ? ` — ${slot}` : ""}
-            {!entry.success && " (failed)"}
-          </div>
-          {entry.error && (
-            <div style={{ fontSize: 11, color: "#b91c1c", marginTop: 3, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-              {entry.error.length > 200 ? `${entry.error.slice(0, 200)}…` : entry.error}
-            </div>
-          )}
-          <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>{when}</div>
-        </div>
-      </div>
-    );
-  }
-
-  const named = entry.changes.filter((c) => isNamedField(c.field));
-  const otherCount = entry.changes.length - named.length;
-
-  return (
-    <div style={{ display: "flex", gap: 12, padding: "10px 0", borderTop: "1px solid #f1f5f9" }}>
-      <span style={{ fontSize: 15, lineHeight: 1.4, width: 18, flexShrink: 0 }}>
-        {entry.action === "created" ? "✨" : entry.action === "deleted" ? "🗑️" : "✏️"}
-      </span>
-      <div style={{ minWidth: 0, flex: 1 }}>
-        <div style={{ fontSize: 13, color: entry.action === "deleted" ? "#991b1b" : "#0f172a", fontWeight: entry.action === "deleted" ? 700 : 600 }}>
-          {entry.action === "created" ? "Job created" : entry.action === "deleted" ? "Job deleted" : "Job updated"}
-          {entry.actorName ? ` by ${entry.actorName}` : ""}
-        </div>
-        {named.length > 0 && (
-          <div style={{ marginTop: 4, display: "flex", flexDirection: "column", gap: 2 }}>
-            {named.map((c) => (
-              <div key={c.field} style={{ fontSize: 12, color: "#475569" }}>
-                <span style={{ fontWeight: 600 }}>{fieldLabel(c.field)}:</span>{" "}
-                <span style={{ color: "#94a3b8" }}>{formatValue(c.field, c.from)}</span>
-                {" → "}
-                <span style={{ color: "#0f172a", fontWeight: 600 }}>{formatValue(c.field, c.to)}</span>
-              </div>
-            ))}
-          </div>
-        )}
-        {otherCount > 0 && (
-          <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 2 }}>
-            and {otherCount} other field{otherCount === 1 ? "" : "s"}
-          </div>
-        )}
-        <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>{when}</div>
-      </div>
-    </div>
-  );
-}
+const MATERIAL_STAGES = ["Job Scheduled", "First Visit", "Completed"];
 
 export default function JobDetailClient({
   initialJob,
   initialMaterials,
-  staffProfiles,
   initialSyncIssues,
   initialTimeline = [],
   initialCalendarRemovals = [],
+  initialQuote = null,
 }: {
   initialJob: any;
   initialMaterials: any[];
-  staffProfiles: any[];
+  staffProfiles?: any[];
   initialSyncIssues: { id: string; integration: string; status: string; last_error: string | null }[];
   initialTimeline?: TimelineEntry[];
   initialCalendarRemovals?: CalendarRemoval[];
+  /** The live online quote link, if one was sent. */
+  initialQuote?: QuoteSummary | null;
 }) {
   const [job, setJob] = useState(initialJob);
+  const toast = useToast();
+  const router = useRouter();
+
   const [materials, setMaterials] = useState(initialMaterials);
-  const [isEditing, setIsEditing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [syncIssues, setSyncIssues] = useState(initialSyncIssues);
   const [retryingSync, setRetryingSync] = useState<string | null>(null);
   const [calendarPending, setCalendarPending] = useState(false);
   const [calendarRemovals, setCalendarRemovals] = useState(initialCalendarRemovals);
   const [restoringSlot, setRestoringSlot] = useState<string | null>(null);
-  const [showCRMPanel, setShowCRMPanel] = useState(false);
-  const [showHistoryPanel, setShowHistoryPanel] = useState(false);
-  const [isEditingNotes, setIsEditingNotes] = useState(false);
-  const [editedNotes, setEditedNotes] = useState(initialJob.notes || "");
 
-  // Stage action modals
+  // Fresh data from the server (a refresh, or someone else's change) replaces
+  // what this page is showing. Anything half-typed lives in its own field.
+  const [shownFrom, setShownFrom] = useState(initialJob);
+  if (shownFrom !== initialJob) {
+    setShownFrom(initialJob);
+    setJob(initialJob);
+    setMaterials(initialMaterials);
+    setSyncIssues(initialSyncIssues);
+    setCalendarRemovals(initialCalendarRemovals);
+  }
+
+  // Panels and dialogs
+  const [showWhatsAppComposer, setShowWhatsAppComposer] = useState(false);
   const [showSiteVisitModal, setShowSiteVisitModal] = useState(false);
   const [showQuotationModal, setShowQuotationModal] = useState(false);
   const [showConfirmJobModal, setShowConfirmJobModal] = useState(false);
   const [showWhatsAppTemplate, setShowWhatsAppTemplate] = useState(false);
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
-  const [documentMode, setDocumentMode] = useState<'invoice' | 'quotation' | 'receipt'>('invoice');
+  const [documentMode, setDocumentMode] = useState<"invoice" | "quotation" | "receipt">("invoice");
   const [showSecondVisitModal, setShowSecondVisitModal] = useState(false);
   const [showCompleteJobModal, setShowCompleteJobModal] = useState(false);
   const [targetStage, setTargetStage] = useState<string>("");
   const [whatsappText, setWhatsappText] = useState("");
+  const [quoteLink, setQuoteLink] = useState<QuoteLinkState | null>(null);
+  // The server's copy; refreshed with the page after anything changes it.
+  const quote = initialQuote;
+  const [showDelete, setShowDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [showLost, setShowLost] = useState(false);
+  const [lostReason, setLostReason] = useState<string>(LOSS_REASONS[0]);
+  const [lostOther, setLostOther] = useState("");
+  const [closing, setClosing] = useState(false);
 
-  // Material management
+  // Materials
   const [inventory, setInventory] = useState<any[]>([]);
   const [selectedItem, setSelectedItem] = useState("");
   const [useQty, setUseQty] = useState("");
   const [matLoading, setMatLoading] = useState(false);
 
-  const router = useRouter();
-  const supabase = createClient();
-
   const normalizedStage = getStageDisplay(job.stage);
   const stageIndex = STAGES.indexOf(normalizedStage as any);
-
-  const MATERIAL_STAGES = ["Job Scheduled", "First Visit", "Completed"];
+  const isClosed = !!job.status && job.status !== "open";
   const canLogMaterials = MATERIAL_STAGES.includes(normalizedStage);
 
   useEffect(() => {
-    if (canLogMaterials) {
-      supabase.from("inventory_items").select("id, name, unit, stock_quantity, unit_cost, unit_price").order("name")
-        .then(({ data }) => { if (data) setInventory(data); });
-    }
-  }, [job.stage]);
-
-  // ── Helpers ───────────────────────────────────────────────
-  const formatTime12h = (timeStr: string | null) => {
-    if (!timeStr) return "TBD";
-    // Check if it's already in 12h format
-    if (timeStr.toLowerCase().includes("am") || timeStr.toLowerCase().includes("pm")) return timeStr;
-    const [hours, minutes] = timeStr.split(":");
-    const h = parseInt(hours);
-    const m = parseInt(minutes);
-    if (isNaN(h) || isNaN(m)) return timeStr;
-    const ampm = h >= 12 ? "PM" : "AM";
-    const h12 = h % 12 || 12;
-    return `${h12}:${m.toString().padStart(2, "0")} ${ampm}`;
-  };
+    if (!canLogMaterials) return;
+    createClient()
+      .from("inventory_items")
+      .select("id, name, unit, stock_quantity, unit_cost, unit_price")
+      .order("name")
+      .then(({ data }) => { if (data) setInventory(data); });
+  }, [canLogMaterials]);
 
   /**
    * Folds the calendar result a save just returned into the same banner that
-   * shows server-detected issues, so there's one place to look rather than a
-   * transient alert the user can miss. A clean result also clears any stale
-   * calendar banner, since the sync we just ran is the freshest truth.
+   * shows server-detected issues, so there's one place to look. A clean result
+   * also clears a stale calendar banner; a pending one is checked once more.
    */
   const applySyncOutcome = (result: { calendarError?: string; calendarPending?: boolean }) => {
     setCalendarPending(Boolean(result.calendarPending));
     setSyncIssues((prev) => {
       const others = prev.filter((i) => i.integration !== "calendar");
       if (result.calendarError) {
-        return [
-          ...others,
-          { id: "live-calendar", integration: "calendar", status: "failed", last_error: result.calendarError },
-        ];
+        return [...others, { id: "live-calendar", integration: "calendar", status: "failed", last_error: result.calendarError }];
       }
       return result.calendarPending ? prev : others;
     });
 
-    // The save no longer waits on Google — that cost seconds per save. Check
-    // back once the sync has had time to land so the user still finds out,
-    // just without the UI having been held hostage to a network round trip.
     if (result.calendarPending) {
       window.setTimeout(async () => {
         try {
           const status = await getJobSyncStatus(job.id);
-          if (status.pending) return; // still going; the banner on next load will tell
+          if (status.pending) return;
           setCalendarPending(false);
           setSyncIssues((prev) => {
             const others = prev.filter((i) => i.integration !== "calendar");
@@ -238,870 +182,798 @@ export default function JobDetailClient({
     }
   };
 
-  /**
-   * Undoes an accepted deletion. Deliberately manual and one-way: the daily
-   * check will never put a hand-deleted event back by itself, so this is the
-   * only way one returns — as a brand new event, since Google refuses to revive
-   * a deleted one.
-   */
+  /** Saves some fields (the click-to-edit path). True when it worked. */
+  const saveFields = async (updates: Record<string, any>): Promise<boolean> => {
+    const result = await updateJobFields(job.id, updates);
+    if (result.error || !result.data) {
+      toast.error(`Couldn't save: ${result.error ?? "unknown error"}`);
+      return false;
+    }
+    setJob((prev: any) => ({ ...prev, ...result.data }));
+    applySyncOutcome(result);
+    // A new price makes a sent quote link out of date; show that straight away.
+    if (quote && ["quoted_amount", "cv_redeemed", "cv_amount"].some((f) => f in updates)) router.refresh();
+    return true;
+  };
+
   const handleRestoreSlot = async (removal: CalendarRemoval) => {
     setRestoringSlot(removal.eventType);
     const result = await resolveCalendarRemoval(job.id, removal.eventType, "restore");
     setRestoringSlot(null);
     if (result?.error) {
-      alert("Could not put it back: " + result.error);
+      toast.error(`Couldn't put it back on the calendar: ${result.error}`);
       return;
     }
     setCalendarRemovals((prev) => prev.filter((r) => r.eventType !== removal.eventType));
     router.refresh();
   };
 
-  // ── Sync retry (Calendar / Sheets / Meta-lead) ──────────────
   const handleRetrySync = async (integration: string) => {
     setRetryingSync(integration);
     const result = await retrySync(job.id, integration as any);
     if (result.error) {
-      setSyncIssues((prev) =>
-        prev.map((issue) => (issue.integration === integration ? { ...issue, last_error: result.error! } : issue))
-      );
-      alert(`${SYNC_LABELS[integration] ?? integration} still failing: ${result.error}`);
+      setSyncIssues((prev) => prev.map((issue) => (issue.integration === integration ? { ...issue, last_error: result.error! } : issue)));
+      toast.error(`${SYNC_LABELS[integration] ?? integration} is still failing: ${result.error}`);
     } else {
       setSyncIssues((prev) => prev.filter((issue) => issue.integration !== integration));
+      toast.success(`${SYNC_LABELS[integration] ?? integration} is up to date again.`);
     }
     setRetryingSync(null);
   };
 
-  // ── Stage advance ──────────────────────────────────────────
+  // ── Stage changes (with Undo) ───────────────────────────────────────────────
   const advanceStage = async (newStage: string, extraFields?: Record<string, any>) => {
     const dbStage = getStageDB(newStage);
     const updates = { stage: dbStage, ...extraFields };
     const oldJob = { ...job };
+    const revert = Object.fromEntries(Object.keys(updates).map((k) => [k, oldJob[k] ?? null]));
 
-    // Optimistic update — reflect new stage immediately
     setJob((prev: any) => ({ ...prev, ...updates }));
     setLoading(true);
-
     const result = await updateJobFields(job.id, updates);
+    setLoading(false);
 
     if (result.error) {
-      alert("Error saving stage update: " + result.error);
-      setJob(oldJob); // Rollback
-    } else if (result.data) {
-      setJob((prev: any) => ({ ...prev, ...result.data }));
-      applySyncOutcome(result);
+      toast.error(`Couldn't save the stage change: ${result.error}`);
+      setJob(oldJob);
+      return;
     }
-    setLoading(false);
+    if (result.data) setJob((prev: any) => ({ ...prev, ...result.data }));
+    applySyncOutcome(result);
+    if (oldJob.stage !== dbStage) {
+      toast.success(`Moved to ${getStageDisplay(dbStage)}.`, {
+        action: {
+          label: "Undo",
+          onClick: async () => {
+            if (await saveFields(revert)) toast.info(`Back to ${getStageDisplay(oldJob.stage)}.`);
+          },
+        },
+      });
+    }
   };
 
-  // ── Site Visit submit ──────────────────────────────────────
   const handleSiteVisitSubmit = async (updates: any) => {
     await advanceStage("Site Visit Scheduled", updates);
     setShowSiteVisitModal(false);
   };
 
-  // ── Quotation submit ───────────────────────────────────────
-  const handleQuotationSubmit = async (updates: any, wpText: string) => {
+  const handleQuotationSubmit = async (updates: any, wpText: string, link: QuoteLinkInput) => {
     const oldJob = { ...job };
     const finalUpdates = { stage: "Quotation Sent", ...updates };
 
-    // Optimistic Update: Close modal and show WhatsApp template instantly
+    // Show the message straight away; the save finishes behind it.
     setJob((prev: any) => ({ ...prev, ...finalUpdates }));
     setWhatsappText(wpText);
+    setQuoteLink({ state: "loading" });
     setShowQuotationModal(false);
     setShowWhatsAppTemplate(true);
 
     setLoading(true);
     const result = await updateJobStage(job.id, "Quotation Sent", updates);
-
     if (result.error) {
-      alert("Error updating quotation: " + result.error);
-      setJob(oldJob); // Rollback
+      toast.error(`Couldn't save the quotation: ${result.error}`);
+      setJob(oldJob);
       setShowWhatsAppTemplate(false);
-      setShowQuotationModal(true); // Re-open for the user
+      setShowQuotationModal(true);
     } else {
       applySyncOutcome(result);
+      // The link copies what's saved on the job, so it comes after the save.
+      const created = await createQuoteLink(job.id, link).catch(() => null);
+      setQuoteLink(created?.quote
+        ? { state: "ready", url: quoteUrl(created.quote.token, window.location.origin) }
+        : { state: "failed", error: created?.error ?? "The online link couldn't be created." });
+      router.refresh();
     }
     setLoading(false);
   };
 
-  // ── Confirm Job submit ─────────────────────────────────────
   const handleConfirmJobSubmit = async (updates: any) => {
-    // Advance to "Job Scheduled" if currently in an earlier stage, 
-    // otherwise just update fields in the current stage.
+    // Advance to "Job Scheduled" from an earlier stage, otherwise just update.
     const currentIdx = STAGES.indexOf(normalizedStage as any);
     const targetIdx = STAGES.indexOf("Job Scheduled");
-    const targetStage = currentIdx < targetIdx ? "Job Scheduled" : normalizedStage;
-    
-    await advanceStage(targetStage, updates);
+    await advanceStage(currentIdx < targetIdx ? "Job Scheduled" : normalizedStage, updates);
     setShowConfirmJobModal(false);
   };
 
-  // ── Second Visit submit ────────────────────────────────────
   const handleSecondVisitSubmit = async (updates: any) => {
     await advanceStage("Second Visit", updates);
     setShowSecondVisitModal(false);
   };
 
-  // ── Complete Job submit ────────────────────────────────────
   const handleCompleteJobSubmit = async (updates: any) => {
-    // If user marks as "Paid" in the modal, we skip "Payment Pending" and go straight to "Completed"
-    const targetStage = updates.payment_status === "Paid" ? "Completed" : "Job Done (Payment Pending)";
-    await advanceStage(targetStage, updates);
+    // Marked fully paid → straight to Completed.
+    await advanceStage(updates.payment_status === "Paid" ? "Completed" : "Job Done (Payment Pending)", updates);
     setShowCompleteJobModal(false);
   };
 
+  const copyQuoteLink = async () => {
+    if (!quote) return;
+    try {
+      await navigator.clipboard.writeText(quoteUrl(quote.token, window.location.origin));
+      toast.success("Link copied. Paste it into the customer's chat.");
+    } catch {
+      toast.error("Couldn't copy the link.");
+    }
+  };
 
-  // ── Material management ────────────────────────────────────
+  const openComplete = (stage: string) => {
+    setTargetStage(stage);
+    setShowCompleteJobModal(true);
+  };
+
+  // ── Lost / reopen / delete ─────────────────────────────────────────────────
+  const markLost = async () => {
+    const reason = lostReason === "Other" ? lostOther.trim() : lostReason;
+    if (!reason) {
+      toast.error("Please say why it didn't go ahead.");
+      return;
+    }
+    setClosing(true);
+    const result = await closeJobsAsLost([job.id], reason);
+    setClosing(false);
+    if (result.error || result.failed.length) {
+      toast.error(result.error ?? result.failed[0]?.error ?? "Couldn't mark it as lost.");
+      return;
+    }
+    setShowLost(false);
+    toast.success("Marked as lost.");
+    router.refresh();
+  };
+
+  const reopen = async () => {
+    if (await saveFields({ status: "open", loss_reason: null, closed_at: null })) {
+      toast.success("Job reopened. Add new dates if it's going ahead.");
+    }
+  };
+
+  const confirmDelete = async () => {
+    setDeleting(true);
+    const result = await deleteJobAction(job.id);
+    setDeleting(false);
+    if (result.error) {
+      toast.error(`Couldn't delete the job: ${result.error}`);
+      return;
+    }
+    toast.success(`Deleted the job for ${job.customer_name || "this customer"}.`);
+    router.push("/dashboard/jobs");
+  };
+
+  // ── Materials (remove has Undo) ─────────────────────────────────────────────
   const handleAddMaterial = async () => {
     if (!selectedItem || !useQty) return;
     const qty = parseInt(useQty);
     if (isNaN(qty) || qty <= 0) return;
     const item = inventory.find((i) => i.id === selectedItem);
     if (!item) return;
-    if (item.stock_quantity < qty) { alert(`Insufficient stock — only ${item.stock_quantity} ${item.unit} available.`); return; }
+    if (item.stock_quantity < qty) {
+      toast.error(`Not enough stock: only ${item.stock_quantity} ${item.unit} left.`);
+      return;
+    }
     setMatLoading(true);
-    
     const result = await logJobMaterial(job.id, item.id, qty, {
       created_by: job.created_by,
       cost_at_time: item.unit_cost || 0,
       price_at_time: item.unit_price || 0,
     });
-    
     if (result.success && result.data) {
       setMaterials((prev: any[]) => [...prev, result.data]);
-      setInventory((prev) => prev.map((i) => i.id === selectedItem ? { ...i, stock_quantity: i.stock_quantity - qty } : i));
-      setSelectedItem(""); setUseQty("");
+      setInventory((prev) => prev.map((i) => (i.id === selectedItem ? { ...i, stock_quantity: i.stock_quantity - qty } : i)));
+      setSelectedItem("");
+      setUseQty("");
     } else {
-      alert("Error adding material: " + (result.error || "Unknown error"));
+      toast.error(`Couldn't add the material: ${result.error || "unknown error"}`);
     }
     setMatLoading(false);
   };
 
-  const handleRemoveMaterial = async (matId: string, itemId: string, qty: number) => {
-    if (!confirm("Remove this material? Stock will be returned to inventory.")) return;
-    const result = await removeJobMaterial(matId, itemId, qty);
-    if (result.success) {
-      setMaterials((prev: any[]) => prev.filter((m) => m.id !== matId));
-      setInventory((prev) => prev.map((i) => i.id === itemId ? { ...i, stock_quantity: i.stock_quantity + qty } : i));
-    } else {
-      alert("Error removing material: " + (result.error || "Unknown error"));
+  const handleRemoveMaterial = async (m: any) => {
+    const result = await removeJobMaterial(m.id, m.item_id, m.quantity_used);
+    if (!result.success) {
+      toast.error(`Couldn't remove the material: ${result.error || "unknown error"}`);
+      return;
     }
+    setMaterials((prev: any[]) => prev.filter((x) => x.id !== m.id));
+    setInventory((prev) => prev.map((i) => (i.id === m.item_id ? { ...i, stock_quantity: i.stock_quantity + m.quantity_used } : i)));
+    toast.success(`Removed ${m.inventory_items?.name ?? "material"}; stock returned.`, {
+      action: {
+        label: "Undo",
+        onClick: async () => {
+          const again = await logJobMaterial(job.id, m.item_id, m.quantity_used, {
+            created_by: job.created_by,
+            cost_at_time: m.cost_at_time || 0,
+            price_at_time: m.price_at_time || 0,
+          });
+          if (again.success && again.data) {
+            setMaterials((prev: any[]) => [...prev, again.data]);
+            setInventory((prev) => prev.map((i) => (i.id === m.item_id ? { ...i, stock_quantity: i.stock_quantity - m.quantity_used } : i)));
+          } else {
+            toast.error(`Couldn't put it back: ${again.error || "unknown error"}`);
+          }
+        },
+      },
+    });
   };
 
-  // ── Edit field save (admin edit form) ─────────────────────
-  const handleSaveFields = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setLoading(true);
-    const fd = new FormData(e.currentTarget);
-    const updates: any = {};
-    if (fd.has("service_type")) updates.service_type = fd.get("service_type");
-    if (fd.has("ac_brand")) updates.ac_brand = fd.get("ac_brand");
-    if (fd.has("unit_count")) updates.unit_count = parseInt(fd.get("unit_count") as string) || 0;
-    if (fd.has("priority")) updates.priority = fd.get("priority");
-    if (fd.has("source")) updates.source = fd.get("source");
-    if (fd.has("service_report_no")) updates.service_report_no = fd.get("service_report_no");
-    if (fd.has("internal_notes")) updates.internal_notes = fd.get("internal_notes");
-    if (fd.has("notes")) updates.notes = fd.get("notes");
-    if (fd.has("quoted_amount")) updates.quoted_amount = parseFloat(fd.get("quoted_amount") as string) || 0;
-    if (fd.has("deposit_collected")) updates.deposit_collected = parseFloat(fd.get("deposit_collected") as string) || 0;
-    if (fd.has("visit_date")) updates.visit_date = fd.get("visit_date") || null;
-    if (fd.has("visit_time")) updates.visit_time = fd.get("visit_time") || null;
-    if (fd.has("job_date")) updates.job_date = fd.get("job_date") || null;
-    if (fd.has("job_time")) updates.job_time = fd.get("job_time") || null;
-    if (fd.has("second_visit_date")) updates.second_visit_date = fd.get("second_visit_date") || null;
-    if (fd.has("second_visit_time")) updates.second_visit_time = fd.get("second_visit_time") || null;
-    if (fd.has("cv_redeemed")) updates.cv_redeemed = fd.get("cv_redeemed") === "on";
-    else if (isEditing) updates.cv_redeemed = false;
-    if (fd.has("cv_amount")) updates.cv_amount = parseFloat(fd.get("cv_amount") as string) || 0;
-    if (fd.has("final_payment_collected")) updates.final_payment_collected = parseFloat(fd.get("final_payment_collected") as string) || 0;
+  // ── Derived ─────────────────────────────────────────────────────────────────
+  const remaining = balanceOf(job);
+  const createdDay = friendlyDay(String(job.created_at).slice(0, 10));
+  const summaryLine = [
+    job.service_type,
+    job.unit_count ? `${job.unit_count} unit${job.unit_count === 1 ? "" : "s"}` : null,
+    job.ac_brand,
+  ].filter(Boolean).join(" · ");
 
-    // Customer unit_type update via server action
-    const unitType = fd.get("unit_type");
-    if (unitType !== null && job.customer_id) {
-      await updateCustomerDetails(job.customer_id, { unit_type: (unitType as string) || null });
+  const num = (v: string) => (v.trim() === "" ? 0 : Number(v));
+  const moneyField = (field: string) => async (v: string) => {
+    if (Number.isNaN(num(v)) || num(v) < 0) {
+      toast.error("Please enter an amount.");
+      return false;
     }
+    return saveFields({ [field]: num(v) });
+  };
 
-    {
-      const ps = fd.get("payment_status");
-      if (ps) {
-        updates.payment_status = ps;
-        if (ps === "Paid" && job.payment_status !== "Paid") updates.payment_collected_at = new Date().toISOString();
-        else if (ps === "Pending" && job.payment_status === "Paid") updates.payment_collected_at = null;
+  // ── Next step ───────────────────────────────────────────────────────────────
+  type Action = { label: string; onClick: () => void; primary?: boolean };
+  const next: { sentence: string; actions: Action[] } = (() => {
+    if (isClosed) {
+      return {
+        sentence: `Marked as lost${job.loss_reason ? `: ${job.loss_reason}` : ""}.`,
+        actions: [{ label: "Reopen job", onClick: reopen, primary: true }],
+      };
+    }
+    switch (normalizedStage) {
+      case "Site Visit Scheduled": {
+        const at = friendlyDateTime(job.visit_date, job.visit_time);
+        return {
+          sentence: `${at ? `Site visit ${at.replace(/^(Today|Tomorrow|Yesterday)/, (m) => m.toLowerCase())}.` : "Site visit not booked yet."} Afterwards, send the quotation.`,
+          actions: [
+            { label: job.visit_date ? "Change visit" : "Book visit", onClick: () => setShowSiteVisitModal(true) },
+            { label: "Send quotation", onClick: () => setShowQuotationModal(true), primary: true },
+          ],
+        };
       }
+      case "Quotation Sent": {
+        const updateQuote: Action = { label: "Update quotation", onClick: () => setShowQuotationModal(true) };
+        const confirmJob: Action = { label: "Confirm job", onClick: () => setShowConfirmJobModal(true), primary: true };
+        if (quote?.status === "accepted") {
+          const at = new Date(quote.acceptedAt!);
+          const when = `${at.toLocaleDateString("en-SG", { day: "numeric", month: "short", timeZone: "Asia/Singapore" })}, ${at.toLocaleTimeString("en-SG", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Singapore" })}`;
+          return {
+            sentence: quote.changedSinceAccepted
+              ? `${quote.acceptedName} accepted ${formatMoney(quote.amount)} on ${when}, but the quote has been changed since. Send the new one for them to accept.`
+              : `${quote.acceptedName} accepted ${formatMoney(quote.amount)} on ${when}.${quote.deposit > 0 && !Number(job.deposit_collected) ? ` Check the bank for the ${formatMoney(quote.deposit)} deposit, then set` : " Set"} the installation date.`,
+            actions: quote.changedSinceAccepted ? [{ ...confirmJob, primary: false }, { ...updateQuote, label: "Send new quote", primary: true }] : [updateQuote, confirmJob],
+          };
+        }
+        if (quote?.status === "changed") {
+          return {
+            sentence: "The quote was changed after the link was sent, so the customer can't accept it. Send the new one.",
+            actions: [{ ...confirmJob, primary: false }, { ...updateQuote, label: "Send new quote", primary: true }],
+          };
+        }
+        if (quote?.status === "open") {
+          const until = dateForCustomer(quote.expiresOn)?.replace(/^on /, "");
+          return {
+            sentence: `${quote.viewedAt ? `The customer opened the quote ${(friendlyDay(new Date(new Date(quote.viewedAt).getTime() + 8 * 3600_000).toISOString().slice(0, 10)) ?? "").replace(/^(Today|Yesterday)$/, (m) => m.toLowerCase())}` : "The customer hasn't opened the quote link yet"}. It's valid until ${until}.`,
+            actions: [{ label: "Copy quote link", onClick: copyQuoteLink }, updateQuote, confirmJob],
+          };
+        }
+        const expired = !!job.expiry_date && job.expiry_date.slice(0, 10) < todayInBusinessTz();
+        const expiry = dateForCustomer(job.expiry_date)?.replace(/^on /, "");
+        return {
+          sentence: `Quote sent${expiry ? (expired ? `, but it expired ${expiry}` : `, valid until ${expiry}`) : ""}. Once they say yes, confirm the job.`,
+          actions: [
+            { label: "Update quotation", onClick: () => setShowQuotationModal(true) },
+            { label: "Confirm job", onClick: () => setShowConfirmJobModal(true), primary: true },
+          ],
+        };
+      }
+      case "Job Scheduled": {
+        const at = friendlyDateTime(job.job_date, job.job_time);
+        return {
+          sentence: `Installation ${at ? at.replace(/^(Today|Tomorrow|Yesterday)/, (m) => m.toLowerCase()) : "date not set"}. Mark the first visit done once the team has been.`,
+          actions: [{ label: "First visit done", onClick: () => advanceStage("First Visit"), primary: true }],
+        };
+      }
+      case "First Visit":
+        return {
+          sentence: "First visit done. Book a second visit if needed, or mark the job done.",
+          actions: [
+            { label: "Book second visit", onClick: () => setShowSecondVisitModal(true) },
+            { label: "Mark job done", onClick: () => openComplete("Job Done (Payment Pending)"), primary: true },
+          ],
+        };
+      case "Second Visit": {
+        const at = friendlyDateTime(job.second_visit_date, job.second_visit_time);
+        return {
+          sentence: `Second visit ${at ? at.replace(/^(Today|Tomorrow|Yesterday)/, (m) => m.toLowerCase()) : "date not set"}. Mark the job done when it's finished.`,
+          actions: [{ label: "Mark job done", onClick: () => openComplete("Job Done (Payment Pending)"), primary: true }],
+        };
+      }
+      case "Job Done (Payment Pending)":
+        return {
+          sentence: remaining > 0 ? `Work finished. ${formatMoney(remaining)} still to collect.` : "Work finished. Record the final payment to close it off.",
+          actions: [{ label: "Record payment", onClick: () => openComplete("Completed"), primary: true }],
+        };
+      case "Completed":
+        return { sentence: "All done and paid in full.", actions: [] };
+      default:
+        return {
+          sentence: "Book a site visit to see the place.",
+          actions: [{ label: "Book visit", onClick: () => setShowSiteVisitModal(true), primary: true }],
+        };
     }
-
-    // Route through server action so calendar sync runs
-    const result = await updateJobFields(job.id, updates);
-    if (!result.error && result.data) {
-      const newStaff = staffProfiles.find((s: any) => s.id === result.data.assigned_to);
-      setJob({ ...job, ...result.data, assigned_staff: newStaff || null });
-      setIsEditing(false);
-      applySyncOutcome(result);
-    } else {
-      alert(result.error);
-    }
-    setLoading(false);
-  };
-
-  const remaining = Math.max(0, (Number(job.quoted_amount) || 0) 
-    - (Number(job.deposit_collected) || 0) 
-    - (job.cv_redeemed ? (Number(job.cv_amount) || 0) : 0)
-    - (Number(job.final_payment_collected) || 0));
+  })();
 
   return (
     <>
-      <div className="page-fade-in" style={{ display: "flex", flexDirection: "column", gap: 28 }}>
-
-        {/* ── HEADER ── */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 16 }}>
-          <div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-              <span style={{ fontSize: 12, fontWeight: 700, color: "#3b82f6", background: "#eff6ff", padding: "4px 10px", borderRadius: 6, textTransform: "uppercase" }}>
-                Job #{job.id.substring(0, 8)}
+      <div className="page-fade-in flex flex-col gap-5">
+        {/* ── Header ── */}
+        <header className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-muted">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-surface px-2.5 py-0.5 font-medium text-ink-soft shadow-card">
+                <span className="size-2 rounded-full" style={{ background: STAGE_DOT[normalizedStage] ?? "#9c9488" }} />
+                {normalizedStage}
               </span>
-              <span style={{ fontSize: 12, fontWeight: 600, color: "#64748b" }}>• Created {new Date(job.created_at).toLocaleDateString()}</span>
+              {isClosed && <Badge tone="neutral">Lost</Badge>}
+              <span>Job {String(job.id).slice(0, 8)}</span>
+              {createdDay && <span>· Added {createdDay.replace(/^(Today|Yesterday)/, (m) => m.toLowerCase())}</span>}
+              {job.source && <span>· via {getSourceDisplay(job.source)}</span>}
             </div>
-            <h1 style={{ fontSize: 32, fontWeight: 800, color: "#0f172a", letterSpacing: "-0.8px", margin: 0 }}>
-              {job.customers?.name || "Unnamed Job"}
-            </h1>
+            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink">{job.customer_name || "Unnamed job"}</h1>
+            {(summaryLine || job.customer_address) && (
+              <p className="mt-1 text-sm text-ink-soft">
+                {[summaryLine, job.customer_address].filter(Boolean).join(" · ")}
+              </p>
+            )}
           </div>
-          <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              onClick={() => setShowWhatsAppComposer(true)}
+              className="border-good/25 bg-good-soft text-good hover:bg-good-soft/70"
+              icon={
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 11.5a8.4 8.4 0 0 1-12.6 7.3L3 20l1.3-5.1A8.4 8.4 0 1 1 21 11.5Z" />
+                </svg>
+              }
+            >
+              WhatsApp
+            </Button>
             {stageIndex >= STAGES.indexOf("Quotation Sent") && (
               <>
-                <button
-                  onClick={() => { setDocumentMode("quotation"); setShowInvoiceModal(true); }}
-                  style={{ padding: "10px 20px", borderRadius: 8, border: "none", background: "linear-gradient(135deg, #f59e0b, #d97706)", fontSize: 14, fontWeight: 600, color: "#fff", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, boxShadow: "0 4px 12px rgba(245, 158, 11, 0.3)" }}
-                >
-                  📄 Preview & Download Quotation
-                </button>
-                <button
+                <Button onClick={() => { setDocumentMode("quotation"); setShowInvoiceModal(true); }}>Quotation</Button>
+                <Button
                   onClick={() => {
                     if (!job.job_date) {
+                      toast.info("Set the installation date first. It goes on the invoice.");
                       setShowConfirmJobModal(true);
                       return;
                     }
                     setDocumentMode("invoice");
                     setShowInvoiceModal(true);
                   }}
-                  style={{ padding: "10px 20px", borderRadius: 8, border: "none", background: "linear-gradient(135deg, #10b981, #059669)", fontSize: 14, fontWeight: 600, color: "#fff", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, boxShadow: "0 4px 12px rgba(16, 185, 129, 0.3)" }}
                 >
-                  📄 Preview & Download Invoice
-                </button>
+                  Invoice
+                </Button>
                 {(normalizedStage === "Completed" || job.payment_status === "Paid") && (
-                  <button
-                    onClick={() => { setDocumentMode("receipt"); setShowInvoiceModal(true); }}
-                    style={{ padding: "10px 20px", borderRadius: 8, border: "none", background: "linear-gradient(135deg, #6366f1, #4f46e5)", fontSize: 14, fontWeight: 600, color: "#fff", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, boxShadow: "0 4px 12px rgba(99, 102, 241, 0.3)" }}
-                  >
-                    ✅ Receipt (Fully Paid)
-                  </button>
+                  <Button onClick={() => { setDocumentMode("receipt"); setShowInvoiceModal(true); }}>Receipt</Button>
                 )}
               </>
             )}
-            <button onClick={() => setIsEditing(!isEditing)} style={{ padding: "10px 20px", borderRadius: 8, border: "1px solid #e2e8f0", background: "#fff", fontSize: 14, fontWeight: 600, color: "#475569", cursor: "pointer" }}>
-              {isEditing ? "Cancel Edit" : "Edit Details"}
-            </button>
-            {!isEditing && (
-              <button
-                style={{ padding: "10px 20px", borderRadius: 8, border: "none", background: "#ef4444", fontSize: 14, fontWeight: 600, color: "#fff", cursor: "pointer" }}
-                onClick={async () => {
-                  if (confirm("Delete this job permanently? This will also remove all Google Calendar events.")) {
-                    const result = await deleteJobAction(job.id);
-                    if (result.error) {
-                      alert("Error deleting job: " + result.error);
-                    } else {
-                      router.push("/dashboard/jobs");
-                    }
-                  }
-                }}
-              >Delete Job</button>
+            {!isClosed && normalizedStage !== "Completed" && (
+              <Button variant="ghost" onClick={() => setShowLost(true)}>Mark as lost</Button>
             )}
+            <Button variant="ghost" onClick={() => setShowDelete(true)} className="text-bad hover:bg-bad-soft hover:text-bad">Delete</Button>
           </div>
-        </div>
+        </header>
 
-        {/* ── CALENDAR SYNC FAILURE (persistent, not a dismissible alert) ── */}
+        {/* ── Things that need attention on this job ── */}
         {syncIssues.map((issue) => (
-          <div key={issue.id} style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 12, padding: "14px 20px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
-            <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
-              <span style={{ fontSize: 20, lineHeight: 1 }}>⚠️</span>
-              <div>
-                <div style={{ fontSize: 14, fontWeight: 700, color: "#991b1b" }}>{SYNC_LABELS[issue.integration] ?? issue.integration} failed for this job</div>
-                <div style={{ fontSize: 12, color: "#b91c1c", marginTop: 2 }}>{issue.last_error}</div>
-              </div>
+          <div key={issue.id} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-bad/25 bg-bad-soft px-5 py-3.5">
+            <div>
+              <p className="text-sm font-semibold text-bad">{SYNC_LABELS[issue.integration] ?? issue.integration} didn&apos;t update for this job</p>
+              {issue.last_error && <p className="mt-0.5 text-xs text-bad/80">{issue.last_error}</p>}
             </div>
-            <button
-              type="button"
-              onClick={() => handleRetrySync(issue.integration)}
-              disabled={retryingSync === issue.integration}
-              style={{ padding: "8px 16px", borderRadius: 8, border: "none", background: "#dc2626", color: "#fff", fontWeight: 700, fontSize: 13, cursor: retryingSync === issue.integration ? "default" : "pointer", whiteSpace: "nowrap" }}
-            >
-              {retryingSync === issue.integration ? "Retrying..." : "Retry"}
-            </button>
+            <Button size="sm" variant="danger" onClick={() => handleRetrySync(issue.integration)} loading={retryingSync === issue.integration}>
+              Retry
+            </Button>
           </div>
         ))}
 
-        {/* ── OFF THE CALENDAR ON PURPOSE ──
-            Someone deleted the event in Google Calendar, so the app left it
-            off. Nothing else surfaces this — no alert email, nothing on the
-            Sync Log — because the deletion was the decision, not a fault. But
-            the job still has a date, so without this the job would look
-            scheduled while nobody has it on their calendar. */}
-        {calendarRemovals.map((removal) => {
-          const busy = restoringSlot === removal.eventType;
-          const slotLabel = CALENDAR_SLOT_LABELS[removal.eventType] ?? removal.eventType;
-          return (
-            <div
-              key={removal.eventType}
-              style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 12, padding: "14px 20px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap" }}
-            >
-              <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
-                <span style={{ fontSize: 20, lineHeight: 1 }}>🚫</span>
-                <div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
-                    {slotLabel} is not on Google Calendar
-                  </div>
-                  <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
-                    The event was deleted in Calendar on{" "}
-                    {new Date(removal.detectedAt).toLocaleDateString("en-SG", { dateStyle: "medium" })}, so the app
-                    left it off. The job is still scheduled for {removal.slotDate} here.
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleRestoreSlot(removal)}
-                disabled={busy}
-                style={{ padding: "8px 16px", borderRadius: 8, border: "1px solid #cbd5e1", background: "#fff", color: "#0f172a", fontWeight: 700, fontSize: 13, cursor: busy ? "default" : "pointer", whiteSpace: "nowrap" }}
-              >
-                {busy ? "Adding…" : "Put it back"}
-              </button>
+        {/* Someone deleted the event in Google Calendar, so the app left it off.
+            Nothing else surfaces this, but the job still has a date, so without
+            this the job would look scheduled while nobody has it on their calendar. */}
+        {calendarRemovals.map((removal) => (
+          <div key={removal.eventType} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-line bg-surface px-5 py-3.5">
+            <div>
+              <p className="text-sm font-semibold text-ink">
+                {CALENDAR_SLOT_LABELS[removal.eventType] ?? removal.eventType} isn&apos;t on Google Calendar
+              </p>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                Someone deleted it there on {new Date(removal.detectedAt).toLocaleDateString("en-SG", { dateStyle: "medium" })}, so
+                the app left it off. Here it&apos;s still booked for {friendlyDay(removal.slotDate) ?? removal.slotDate}.
+              </p>
             </div>
-          );
-        })}
+            <Button size="sm" onClick={() => handleRestoreSlot(removal)} loading={restoringSlot === removal.eventType}>
+              Put it back
+            </Button>
+          </div>
+        ))}
 
-        {/* Calendar sync outlasted the inline wait — it's still running in the
-            background, so say so rather than implying silent success. */}
         {calendarPending && (
-          <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 12, padding: "12px 20px", display: "flex", alignItems: "center", gap: 10 }}>
-            <span style={{ fontSize: 18, lineHeight: 1 }}>⏳</span>
-            <div style={{ fontSize: 13, color: "#92400e" }}>
-              <strong>Google Calendar is still syncing.</strong> It's running in the background — refresh in a moment to confirm.
-            </div>
+          <div className="rounded-xl border border-warn/25 bg-warn-soft px-5 py-3 text-[13px] text-warn">
+            <strong className="font-semibold">Google Calendar is still updating.</strong> It runs in the background; refresh in a moment to confirm.
           </div>
         )}
 
-        {/* ── STAGE TIMELINE (read-only) ── */}
-        <div style={{ background: "#fff", padding: "28px 32px", borderRadius: 16, border: "1px solid #e2e8f0" }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 20 }}>Job Progress</div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+        {/* ── Progress and the next step ── */}
+        <Card className="p-5">
+          <ol className="grid grid-cols-7 gap-1.5" aria-label="Job progress">
             {STAGES.map((s, idx) => {
-              const isCompleted = idx < stageIndex;
-              const isCurrent = idx === stageIndex;
+              const done = idx < stageIndex || (normalizedStage === "Completed" && idx === stageIndex);
+              const current = idx === stageIndex && normalizedStage !== "Completed";
               return (
-                <div key={s} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", position: "relative" }}>
-                  {idx < STAGES.length - 1 && (
-                    <div style={{ position: "absolute", top: 15, left: "60%", width: "80%", height: 2, background: idx < stageIndex ? "#22c55e" : "#e2e8f0", zIndex: 0 }} />
-                  )}
-                  <div style={{
-                    width: 32, height: 32, borderRadius: "50%", zIndex: 1,
-                    background: isCompleted ? "#22c55e" : (isCurrent ? "#3b82f6" : "#fff"),
-                    border: isCurrent || isCompleted ? "none" : "2px solid #e2e8f0",
-                    color: isCurrent || isCompleted ? "#fff" : "#cbd5e1",
-                    display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14, fontWeight: 700,
-                  }}>
-                    {isCompleted ? "✓" : idx + 1}
-                  </div>
-                  <div style={{ marginTop: 12, fontSize: 10, fontWeight: 700, color: isCurrent ? "#0f172a" : "#94a3b8", textAlign: "center", textTransform: "uppercase", letterSpacing: "0.4px", maxWidth: 80 }}>
+                <li key={s} className="flex min-w-0 flex-col gap-1.5" aria-current={current ? "step" : undefined}>
+                  <span className={cn("h-1.5 rounded-full", done ? "bg-good" : current ? "bg-brand" : "bg-surface-muted")} />
+                  <span className={cn("truncate text-[11px]", current ? "font-semibold text-ink" : done ? "text-ink-soft" : "text-ink-muted")} title={s}>
                     {s}
-                  </div>
-                </div>
+                  </span>
+                </li>
               );
             })}
-          </div>
-
-          {/* Stage Action Button */}
-          <div style={{ marginTop: 28, paddingTop: 20, borderTop: "1px solid #f1f5f9" }}>
-            {normalizedStage === "New Enquiry" && (
-              <button onClick={() => setShowSiteVisitModal(true)} disabled={loading}
-                style={{ padding: "12px 28px", background: "linear-gradient(135deg, #7c3aed, #6d28d9)", color: "#fff", border: "none", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 8, boxShadow: "0 4px 12px rgba(124,58,237,0.3)" }}>
-                🗓 Schedule Site Visit
-              </button>
-            )}
-            {normalizedStage === "Site Visit Scheduled" && (
-              <button onClick={() => setShowQuotationModal(true)} disabled={loading}
-                style={{ padding: "12px 28px", background: "linear-gradient(135deg, #d97706, #b45309)", color: "#fff", border: "none", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 8, boxShadow: "0 4px 12px rgba(217,119,6,0.3)" }}>
-                📋 Submit Quotation
-              </button>
-            )}
-            {normalizedStage === "Quotation Sent" && (
-              <div style={{ display: "flex", gap: 12 }}>
-                <button onClick={() => setShowQuotationModal(true)} disabled={loading}
-                  style={{ padding: "12px 28px", background: "linear-gradient(135deg, #14b8a6, #0d9488)", color: "#fff", border: "none", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 8, boxShadow: "0 4px 12px rgba(20,184,166,0.3)" }}>
-                  📄 Update Quotation
-                </button>
-                <button onClick={() => setShowConfirmJobModal(true)} disabled={loading}
-                  style={{ padding: "12px 28px", background: "linear-gradient(135deg, #2563eb, #1d4ed8)", color: "#fff", border: "none", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 8, boxShadow: "0 4px 12px rgba(37,99,235,0.3)" }}>
-                  ✅ Confirm Job
-                </button>
-              </div>
-            )}
-            {normalizedStage === "Job Scheduled" && (
-              <button onClick={() => advanceStage("First Visit")} disabled={loading}
-                style={{ padding: "12px 28px", background: "linear-gradient(135deg, #ea580c, #c2410c)", color: "#fff", border: "none", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 8, boxShadow: "0 4px 12px rgba(234,88,12,0.3)" }}>
-                🔧 Mark First Visit Done
-              </button>
-            )}
-            {normalizedStage === "First Visit" && (
-              <div style={{ display: "flex", gap: 12 }}>
-                <button onClick={() => setShowSecondVisitModal(true)} disabled={loading}
-                  style={{ padding: "12px 28px", background: "linear-gradient(135deg, #059669, #047857)", color: "#fff", border: "none", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 8, boxShadow: "0 4px 12px rgba(5,150,105,0.3)" }}>
-                  📅 Schedule Second Visit
-                </button>
-                <button onClick={() => { setTargetStage("Job Done (Payment Pending)"); setShowCompleteJobModal(true); }} disabled={loading}
-                  style={{ padding: "12px 28px", background: "linear-gradient(135deg, #10b981, #059669)", color: "#fff", border: "none", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 8, boxShadow: "0 4px 12px rgba(16,185,129,0.3)" }}>
-                  ✅ Mark Job Done (Pay Pending)
-                </button>
-              </div>
-            )}
-            {normalizedStage === "Second Visit" && (
-              <button onClick={() => { setTargetStage("Job Done (Payment Pending)"); setShowCompleteJobModal(true); }} disabled={loading}
-                style={{ padding: "12px 28px", background: "linear-gradient(135deg, #10b981, #059669)", color: "#fff", border: "none", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 8, boxShadow: "0 4px 12px rgba(16,185,129,0.3)" }}>
-                ✅ Mark Job Done (Pay Pending)
-              </button>
-            )}
-            {normalizedStage === "Job Done (Payment Pending)" && (
-              <button onClick={() => { setTargetStage("Completed"); setShowCompleteJobModal(true); }} disabled={loading}
-                style={{ padding: "12px 28px", background: "linear-gradient(135deg, #059669, #047857)", color: "#fff", border: "none", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 8, boxShadow: "0 4px 12px rgba(5,150,105,0.3)" }}>
-                💰 Confirm Final Payment
-              </button>
-            )}
-            {normalizedStage === "Completed" && (
-              <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 20px", background: "#f0fdf4", borderRadius: 10, border: "1px solid #bbf7d0", color: "#16a34a", fontWeight: 700, fontSize: 14 }}>
-                🏆 Job Fully Completed & Paid
+          </ol>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border-t border-line pt-4">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-ink-muted">{normalizedStage === "Completed" && !isClosed ? "Done" : "Next step"}</p>
+              <p className="mt-0.5 text-[15px] text-ink">{next.sentence}</p>
+            </div>
+            {next.actions.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {next.actions.map((a) => (
+                  <Button key={a.label} variant={a.primary ? "primary" : "secondary"} onClick={a.onClick} disabled={loading}>
+                    {a.label}
+                  </Button>
+                ))}
               </div>
             )}
           </div>
-        </div>
+        </Card>
 
-        {/* ── MAIN INFO GRID ── */}
-        <form onSubmit={handleSaveFields}>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 20 }}>
-
-            {/* Customer Card */}
-            <div style={{ background: "#fff", borderRadius: 16, border: "1px solid #e2e8f0", padding: 24 }}>
-              <h3 style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 20 }}>Customer Profile</h3>
-              <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                <div>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", marginBottom: 4 }}>Name</div>
-                  <Link href={`/dashboard/customers/${job.customer_id}`} style={{ fontSize: 16, fontWeight: 700, color: "#2563eb", textDecoration: "none" }}>
-                    {job.customers?.name}
-                  </Link>
-                </div>
-                <div>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", marginBottom: 4 }}>Phone</div>
-                  <div style={{ fontSize: 14, fontWeight: 600, color: "#475569" }}>{job.customers?.phone || "N/A"}</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", marginBottom: 4 }}>Address</div>
-                  <div style={{ fontSize: 14, color: "#475569", lineHeight: 1.5 }}>{job.customers?.address || "N/A"}</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", marginBottom: 6 }}>Unit Type</div>
-                  {isEditing ? (
-                    <select name="unit_type" defaultValue={job.customers?.unit_type || ""} className="form-input">
-                      <option value="">-- Select --</option>
-                      {UNIT_TYPES.map((ut) => <option key={ut} value={ut}>{ut}</option>)}
-                    </select>
-                  ) : (
-                    <span style={{
-                      fontSize: 12, fontWeight: 700, padding: "4px 12px", borderRadius: 20,
-                      background: job.customers?.unit_type ? "#eff6ff" : "#f8fafc",
-                      color: job.customers?.unit_type ? "#2563eb" : "#94a3b8",
-                      border: "1px solid " + (job.customers?.unit_type ? "#bfdbfe" : "#e2e8f0")
-                    }}>
-                      {job.customers?.unit_type || "Not specified"}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Service Card */}
-            <div style={{ background: "#fff", borderRadius: 16, border: "1px solid #e2e8f0", padding: 24 }}>
-              <h3 style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 20 }}>Service Details</h3>
-              <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                <div>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", marginBottom: 6 }}>Service Type</div>
-                  {isEditing ? (
-                    <select name="service_type" defaultValue={job.service_type} className="form-input">
-                      <option value="Installation">Installation</option>
-                      <option value="Servicing">Servicing</option>
-                    </select>
-                  ) : (
-                    <span style={{ fontSize: 14, fontWeight: 700, background: "#f1f5f9", color: "#475569", padding: "4px 12px", borderRadius: 6 }}>{job.service_type}</span>
-                  )}
-                </div>
-                <div>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", marginBottom: 6 }}>AC Brand</div>
-                  {isEditing ? (
-                    <input name="ac_brand" defaultValue={job.ac_brand} placeholder="Brand" className="form-input" />
-                  ) : (
-                    <div style={{ fontSize: 14, fontWeight: 600, color: "#1e293b" }}>{job.ac_brand || "TBD"}</div>
-                  )}
-                </div>
-                <div>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", marginBottom: 6 }}>Number of Units</div>
-                  {isEditing ? (
-                    <input type="number" name="unit_count" defaultValue={job.unit_count} className="form-input" />
-                  ) : (
-                    <div style={{ fontSize: 14, fontWeight: 600 }}>{job.unit_count} Unit(s)</div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Visit Schedule Card */}
-            <div style={{ background: "#fff", borderRadius: 16, border: "1px solid #e2e8f0", padding: 24 }}>
-              <h3 style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 20 }}>Visit Schedule</h3>
-              <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-                
-                {/* 1. Site Visit */}
-                <div style={{ borderLeft: "3px solid #7c3aed", paddingLeft: 12 }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#7c3aed", textTransform: "uppercase", marginBottom: 6 }}>Site Survey</div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                    <div>
-                      <div style={{ fontSize: 10, color: "#94a3b8", textTransform: "uppercase", marginBottom: 4 }}>Date</div>
-                      {isEditing ? <input type="date" name="visit_date" defaultValue={job.visit_date} className="form-input" /> : <div style={{ fontSize: 13, fontWeight: 600 }}>{job.visit_date || "TBD"}</div>}
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 10, color: "#94a3b8", textTransform: "uppercase", marginBottom: 4 }}>Time</div>
-                      {isEditing ? <TimePickerUncontrolled name="visit_time" defaultValue={job.visit_time} /> : <div style={{ fontSize: 13, fontWeight: 600 }}>{formatTime12h(job.visit_time)}</div>}
-                    </div>
-                  </div>
-                </div>
-
-                {/* 2. Installation Job */}
-                <div style={{ borderLeft: "3px solid #2563eb", paddingLeft: 12 }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#2563eb", textTransform: "uppercase", marginBottom: 6 }}>Installation Job</div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                    <div>
-                      <div style={{ fontSize: 10, color: "#94a3b8", textTransform: "uppercase", marginBottom: 4 }}>Date</div>
-                      {isEditing ? <input type="date" name="job_date" defaultValue={job.job_date} className="form-input" /> : <div style={{ fontSize: 13, fontWeight: 600 }}>{job.job_date || "TBD"}</div>}
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 10, color: "#94a3b8", textTransform: "uppercase", marginBottom: 4 }}>Time</div>
-                      {isEditing ? <TimePickerUncontrolled name="job_time" defaultValue={job.job_time} /> : <div style={{ fontSize: 13, fontWeight: 600 }}>{formatTime12h(job.job_time)}</div>}
-                    </div>
-                  </div>
-                </div>
-
-                {/* 3. Second Visit */}
-                {(job.second_visit_date || isEditing) && (
-                  <div style={{ borderLeft: "3px solid #059669", paddingLeft: 12 }}>
-                    <div style={{ fontSize: 11, fontWeight: 700, color: "#059669", textTransform: "uppercase", marginBottom: 6 }}>Second Visit</div>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                      <div>
-                        <div style={{ fontSize: 10, color: "#94a3b8", textTransform: "uppercase", marginBottom: 4 }}>Date</div>
-                        {isEditing ? <input type="date" name="second_visit_date" defaultValue={job.second_visit_date} className="form-input" /> : <div style={{ fontSize: 13, fontWeight: 600 }}>{job.second_visit_date || "TBD"}</div>}
-                      </div>
-                      <div>
-                        <div style={{ fontSize: 10, color: "#94a3b8", textTransform: "uppercase", marginBottom: 4 }}>Time</div>
-                        {isEditing ? <TimePickerUncontrolled name="second_visit_time" defaultValue={job.second_visit_time} /> : <div style={{ fontSize: 13, fontWeight: 600 }}>{formatTime12h(job.second_visit_time)}</div>}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {job.visit_phone && !isEditing && (
-                  <div style={{ marginTop: 4, padding: "10px 14px", background: "#f8fafc", borderRadius: 10, border: "1px solid #e2e8f0" }}>
-                    <div style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", marginBottom: 2 }}>Contact Phone for Visits</div>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}>{job.visit_phone}</div>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Payment Card */}
-            {(
-            <div style={{ background: "#f8fafc", borderRadius: 16, border: "1px solid #e2e8f0", padding: 24 }}>
-              <h3 style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 20 }}>Payment & Deposit</h3>
-              <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: 13, color: "#64748b" }}>Quoted Amount</span>
-                  {isEditing ? <input name="quoted_amount" defaultValue={job.quoted_amount} style={{ width: 90, textAlign: "right" }} className="form-input" /> : <span style={{ fontSize: 20, fontWeight: 800, color: "#0f172a" }}>${Number(job.quoted_amount || 0).toFixed(2)}</span>}
-                </div>
-                <div style={{ height: 1, background: "#e2e8f0" }} />
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: 13, color: "#64748b" }}>Deposit Collected</span>
-                  {isEditing ? <input name="deposit_collected" defaultValue={job.deposit_collected || 0} style={{ width: 90, textAlign: "right" }} className="form-input" /> : <span style={{ fontSize: 15, fontWeight: 700, color: "#059669" }}>${Number(job.deposit_collected || 0).toFixed(2)}</span>}
-                </div>
-                <div style={{ height: 1, background: "#e2e8f0" }} />
-                
-                {/* CV Section */}
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <span style={{ fontSize: 13, color: "#64748b" }}>SG Climate Voucher</span>
-                    {isEditing && (
-                      <input type="checkbox" name="cv_redeemed" defaultChecked={job.cv_redeemed} style={{ width: 14, height: 14, cursor: 'pointer' }} />
-                    )}
-                  </div>
-                  {isEditing ? (
-                    <input name="cv_amount" defaultValue={job.cv_amount || 0} style={{ width: 90, textAlign: "right" }} className="form-input" />
-                  ) : (
-                    <span style={{ fontSize: 15, fontWeight: 700, color: job.cv_redeemed ? "#10b981" : "#94a3b8" }}>
-                      {job.cv_redeemed ? `-$${Number(job.cv_amount || 0).toFixed(2)}` : "$0.00"}
-                    </span>
-                  )}
-                </div>
-                <div style={{ height: 1, background: "#e2e8f0" }} />
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: 13, color: "#64748b" }}>Final Payment Collected</span>
-                  {isEditing ? <input name="final_payment_collected" defaultValue={job.final_payment_collected || 0} style={{ width: 90, textAlign: "right" }} className="form-input" /> : <span style={{ fontSize: 15, fontWeight: 700, color: "#2563eb" }}>${Number(job.final_payment_collected || 0).toFixed(2)}</span>}
-                </div>
-                <div style={{ height: 1, background: "#e2e8f0" }} />
-
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>Remaining Balance</span>
-                  <span style={{ fontSize: 18, fontWeight: 900, color: remaining > 0 ? "#f59e0b" : "#10b981" }}>${remaining.toFixed(2)}</span>
-                </div>
-                <div style={{ height: 1, background: "#e2e8f0" }} />
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: 13, color: "#64748b", fontWeight: 600 }}>Payment Status</span>
-                  {isEditing ? (
-                    <select name="payment_status" defaultValue={job.payment_status || "Pending"} className="form-input" style={{ width: 120 }}>
-                      <option value="Pending">Pending</option>
-                      <option value="Paid">Paid</option>
-                    </select>
-                  ) : (
-                    <span style={{
-                      fontSize: 12, fontWeight: 700, padding: "4px 10px", borderRadius: 6,
-                      background: job.payment_status === "Paid" ? "#dcfce7" : "#fefce8",
-                      color: job.payment_status === "Paid" ? "#166534" : "#854d0e",
-                      border: `1px solid ${job.payment_status === "Paid" ? "#bbf7d0" : "#fde68a"}`
-                    }}>
-                      {job.payment_status || "Pending"}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-            )}
-          </div>
-
-          {/* Notes */}
-          <div style={{ background: "#fff", borderRadius: 16, border: "1px solid #e2e8f0", padding: 24, marginTop: 20 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-              <h3 style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", textTransform: "uppercase", letterSpacing: "0.5px", margin: 0 }}>Service Notes</h3>
-              {!isEditing && (
-                <button 
-                  type="button"
-                  onClick={async () => {
-                    if (isEditingNotes) {
-                      setLoading(true);
-                      const result = await updateJobFields(job.id, { notes: editedNotes });
-                      if (!result.error) {
-                        setJob({ ...job, notes: editedNotes });
-                        setIsEditingNotes(false);
-                      } else {
-                        alert(result.error);
-                      }
-                      setLoading(false);
-                    } else {
-                      setEditedNotes(job.notes || "");
-                      setIsEditingNotes(true);
+        {/* ── Details ── */}
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="flex min-w-0 flex-col gap-5">
+            <Card>
+              <CardHeader title="Customer" subtitle="Click anything to change it." />
+              <div className="grid gap-x-6 gap-y-3 px-5 pb-5 sm:grid-cols-2">
+                <EditableField
+                  label="Name"
+                  value={job.customer_name ?? ""}
+                  placeholder="Add a name"
+                  onSave={async (v) => {
+                    if (!v.trim()) {
+                      toast.error("A job needs a name.");
+                      return false;
                     }
+                    return saveFields({ customer_name: v.trim() });
                   }}
-                  style={{ fontSize: 12, fontWeight: 700, color: "#2563eb", background: "#eff6ff", border: "none", padding: "4px 12px", borderRadius: 6, cursor: "pointer" }}
-                >
-                  {isEditingNotes ? "Save Notes" : "Edit Notes"}
-                </button>
-              )}
-            </div>
-            {isEditing || isEditingNotes ? (
-              <textarea 
-                name="notes" 
-                value={isEditingNotes ? editedNotes : undefined}
-                defaultValue={!isEditingNotes ? job.notes : undefined}
-                onChange={isEditingNotes ? (e) => setEditedNotes(e.target.value) : undefined}
-                rows={4} 
-                className="form-input" 
-                style={{ width: "100%" }} 
+                />
+                <EditableField
+                  label="Phone"
+                  value={job.customer_phone ?? ""}
+                  placeholder="Add a phone number"
+                  inputProps={{ inputMode: "tel" }}
+                  onSave={(v) => {
+                    const raw = v.trim();
+                    return saveFields({ customer_phone: formatForStorage(raw) ?? (raw || null) });
+                  }}
+                />
+                <EditableField
+                  className="sm:col-span-2"
+                  label="Address"
+                  value={job.customer_address ?? ""}
+                  placeholder="Add an address"
+                  kind="textarea"
+                  inputProps={{ rows: 2 }}
+                  extras={(setDraft) => <PostalLookup onPick={setDraft} />}
+                  onSave={(v) => saveFields({ customer_address: v.trim() || null })}
+                />
+                <EditableField
+                  label="Unit type"
+                  value={job.customer_unit_type ?? ""}
+                  placeholder="Not sure yet"
+                  kind="select"
+                  options={[{ value: "", label: "Not sure yet" }, ...UNIT_TYPES.map((u) => ({ value: u, label: u }))]}
+                  onSave={(v) => saveFields({ customer_unit_type: v || null })}
+                />
+                <EditableField
+                  label="Contact on the day"
+                  value={job.visit_phone ?? ""}
+                  placeholder="Same as above"
+                  inputProps={{ inputMode: "tel" }}
+                  onSave={(v) => saveFields({ visit_phone: v.trim() || null })}
+                />
+              </div>
+            </Card>
+
+            <Card>
+              <CardHeader title="The job" />
+              <div className="grid gap-x-6 gap-y-3 px-5 pb-5 sm:grid-cols-2">
+                <EditableField
+                  label="Service"
+                  value={job.service_type ?? ""}
+                  kind="select"
+                  options={[{ value: "Installation", label: "Installation" }, { value: "Servicing", label: "Servicing" }]}
+                  onSave={(v) => saveFields({ service_type: v })}
+                />
+                <EditableField
+                  label="Brand"
+                  value={job.ac_brand ?? ""}
+                  placeholder="Add a brand"
+                  inputProps={{ list: "ac-brands", autoComplete: "off" }}
+                  onSave={(v) => saveFields({ ac_brand: v })}
+                />
+                <EditableField
+                  label="Units"
+                  value={String(job.unit_count ?? "")}
+                  kind="number"
+                  inputProps={{ min: 1 }}
+                  onSave={(v) => saveFields({ unit_count: parseInt(v) || 1 })}
+                />
+                <EditableField
+                  label="Engineer"
+                  value={job.engineer_name ?? ""}
+                  placeholder="Who's going?"
+                  onSave={(v) => saveFields({ engineer_name: v.trim() || null })}
+                />
+                <EditableField
+                  label="How they found us"
+                  value={job.source ?? ""}
+                  display={getSourceDisplay(job.source ?? "")}
+                  kind="select"
+                  options={LEAD_SOURCES.map((s) => ({ value: s, label: getSourceDisplay(s) }))}
+                  onSave={(v) => saveFields({ source: v })}
+                />
+                <EditableField
+                  label="Service report no."
+                  value={job.service_report_no ?? ""}
+                  placeholder="Not filed yet"
+                  onSave={(v) => saveFields({ service_report_no: v.trim() || null })}
+                />
+              </div>
+              <datalist id="ac-brands">
+                {AC_BRANDS.map((b) => <option key={b} value={b} />)}
+              </datalist>
+            </Card>
+
+            <Card>
+              <CardHeader title="Schedule" subtitle="Changes go to Google Calendar automatically." />
+              <div className="grid gap-4 px-5 pb-5 sm:grid-cols-3">
+                <SlotField
+                  label="Site visit"
+                  accent="#8b5cf6"
+                  date={job.visit_date}
+                  time={job.visit_time}
+                  onSave={(n) => saveFields({ visit_date: n.date, visit_time: n.time })}
+                />
+                <SlotField
+                  label="Installation"
+                  accent="#3b82f6"
+                  date={job.job_date}
+                  time={job.job_time}
+                  onSave={(n) => saveFields({ job_date: n.date, job_time: n.time })}
+                />
+                <SlotField
+                  label="Second visit"
+                  accent="#a855f7"
+                  date={job.second_visit_date}
+                  time={job.second_visit_time}
+                  emptyText="Not needed yet"
+                  onSave={(n) => saveFields({ second_visit_date: n.date, second_visit_time: n.time })}
+                />
+              </div>
+            </Card>
+
+            <Card>
+              <CardHeader title="Notes" />
+              <div className="grid gap-x-6 gap-y-3 px-5 pb-5 sm:grid-cols-2">
+                <EditableField
+                  label="For the engineer"
+                  value={job.notes ?? ""}
+                  placeholder="Anything the team should know on site"
+                  kind="textarea"
+                  onSave={(v) => saveFields({ notes: v })}
+                />
+                <EditableField
+                  label="Office only"
+                  value={job.internal_notes ?? ""}
+                  placeholder="Private notes"
+                  kind="textarea"
+                  onSave={(v) => saveFields({ internal_notes: v || null })}
+                />
+              </div>
+            </Card>
+
+            <Card>
+              <CardHeader
+                title="Materials used"
+                subtitle={canLogMaterials ? "Stock is taken from inventory as you log it." : "Log materials once the job is scheduled."}
               />
-            ) : (
-              <p style={{ margin: 0, fontSize: 15, color: "#334155", lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{job.notes || "No notes provided."}</p>
-            )}
-          </div>
-
-          {isEditing && (
-            <div style={{ display: "flex", gap: 12, marginTop: 20 }}>
-              <button type="button" onClick={() => setIsEditing(false)} style={{ flex: 1, padding: 14, background: "#f1f5f9", color: "#475569", borderRadius: 10, fontWeight: 700, border: "none", cursor: "pointer", fontSize: 14 }}>Cancel</button>
-              <button type="submit" disabled={loading} style={{ flex: 2, padding: 14, background: "#0f172a", color: "#fff", borderRadius: 10, fontWeight: 700, border: "none", cursor: "pointer", fontSize: 14 }}>
-                {loading ? "Saving..." : "Save All Changes"}
-              </button>
-            </div>
-          )}
-        </form>
-
-        {/* ── MATERIAL LOGGING ── */}
-        <div style={{ background: "#fff", borderRadius: 16, border: "1px solid #e2e8f0", padding: 24 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-            <h3 style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", textTransform: "uppercase", letterSpacing: "0.5px", margin: 0 }}>Materials Used</h3>
-            {!canLogMaterials && (
-              <span style={{ fontSize: 11, color: "#94a3b8", background: "#f8fafc", border: "1px solid #e2e8f0", padding: "3px 10px", borderRadius: 6, fontWeight: 600 }}>
-                Available at Job Scheduled stage
-              </span>
-            )}
-          </div>
-          {!canLogMaterials ? (
-            <div style={{ padding: 20, textAlign: "center", color: "#94a3b8", fontSize: 13, background: "#f8fafc", borderRadius: 12, border: "1px dashed #cbd5e1" }}>
-              📋 Materials are logged once the job is scheduled or in progress.
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              {materials.length === 0 ? (
-                <div style={{ padding: 16, textAlign: "center", color: "#94a3b8", fontSize: 13, background: "#f8fafc", borderRadius: 10, border: "1px dashed #cbd5e1" }}>No materials logged yet.</div>
-              ) : (
-                materials.map((m: any) => (
-                  <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 16px", background: "#f8fafc", borderRadius: 10, border: "1px solid #e2e8f0" }}>
-                    <div>
-                      <div style={{ fontSize: 14, fontWeight: 600, color: "#1e293b" }}>{m.inventory_items?.name}</div>
-                      <div style={{ fontSize: 11, color: "#64748b" }}>Qty: {m.quantity_used} {m.inventory_items?.unit}</div>
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: "#475569" }}>${(m.price_at_time * m.quantity_used).toFixed(2)}</div>
-                      <button type="button" onClick={() => handleRemoveMaterial(m.id, m.item_id, m.quantity_used)} title="Remove" style={{ background: "none", border: "none", cursor: "pointer", color: "#94a3b8", padding: 4, borderRadius: 6, lineHeight: 0 }}>
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" /></svg>
-                      </button>
-                    </div>
+              {canLogMaterials && (
+                <div className="flex flex-col gap-2 px-5 pb-5">
+                  {materials.length === 0 ? (
+                    <p className="text-[13px] text-ink-muted">Nothing logged yet.</p>
+                  ) : (
+                    <ul className="divide-y divide-line rounded-xl border border-line">
+                      {materials.map((m: any) => (
+                        <li key={m.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-ink">{m.inventory_items?.name}</p>
+                            <p className="text-xs text-ink-muted">{m.quantity_used} {m.inventory_items?.unit}</p>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="text-sm text-ink-soft tabular-nums">{formatMoney(Number(m.price_at_time) * Number(m.quantity_used))}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveMaterial(m)}
+                              aria-label={`Remove ${m.inventory_items?.name ?? "material"}`}
+                              className="grid size-7 place-items-center rounded-md text-ink-muted hover:bg-bad-soft hover:text-bad"
+                            >
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" aria-hidden="true"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" /></svg>
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="flex gap-2 pt-1">
+                    <Select aria-label="Inventory item" value={selectedItem} onChange={(e) => setSelectedItem(e.target.value)} className="flex-1">
+                      <option value="">Add an item from inventory…</option>
+                      {inventory.map((inv) => (
+                        <option key={inv.id} value={inv.id} disabled={inv.stock_quantity <= 0}>
+                          {inv.name} ({inv.stock_quantity} {inv.unit} left)
+                        </option>
+                      ))}
+                    </Select>
+                    <Input type="number" aria-label="Quantity" placeholder="Qty" min={1} value={useQty} onChange={(e) => setUseQty(e.target.value)} className="w-20" />
+                    <Button onClick={handleAddMaterial} disabled={!selectedItem || !useQty} loading={matLoading}>Log</Button>
                   </div>
-                ))
+                </div>
               )}
-              <div style={{ display: "flex", gap: 8, paddingTop: 4, borderTop: "1px dashed #e2e8f0", marginTop: 4 }}>
-                <select className="form-input" style={{ flex: 1, fontSize: 13 }} value={selectedItem} onChange={(e) => setSelectedItem(e.target.value)}>
-                  <option value="">+ Add inventory item...</option>
-                  {inventory.map((inv) => (
-                    <option key={inv.id} value={inv.id} disabled={inv.stock_quantity <= 0}>
-                      {inv.name} ({inv.stock_quantity} {inv.unit} available)
-                    </option>
-                  ))}
-                </select>
-                <input type="number" className="form-input" style={{ width: 64, fontSize: 13 }} placeholder="Qty" min={1} value={useQty} onChange={(e) => setUseQty(e.target.value)} />
-                <button type="button" onClick={handleAddMaterial} disabled={!selectedItem || !useQty || matLoading}
-                  style={{ padding: "0 16px", background: selectedItem && useQty ? "#0f172a" : "#e2e8f0", color: selectedItem && useQty ? "#fff" : "#94a3b8", border: "none", borderRadius: 8, fontWeight: 700, fontSize: 13, cursor: selectedItem && useQty ? "pointer" : "not-allowed", whiteSpace: "nowrap" }}>
-                  {matLoading ? "..." : "Log"}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+            </Card>
+          </div>
 
-        {/* ── CRM & TRACKING (collapsed panel) ── */}
-        <div style={{ background: "#fff", borderRadius: 16, border: "1px solid #e2e8f0", overflow: "hidden" }}>
-          <button type="button" onClick={() => setShowCRMPanel(!showCRMPanel)}
-            style={{ width: "100%", padding: "18px 24px", background: "none", border: "none", cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", textAlign: "left" }}>
-            <span style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", textTransform: "uppercase", letterSpacing: "0.5px" }}>CRM & Tracking</span>
-            <span style={{ fontSize: 18, color: "#94a3b8", transition: "transform 0.2s", transform: showCRMPanel ? "rotate(180deg)" : "none" }}>⌄</span>
-          </button>
-          {showCRMPanel && (
-            <form onSubmit={handleSaveFields}>
-              <div style={{ padding: "0 24px 24px 24px", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 20, borderTop: "1px solid #f1f5f9" }}>
-                <div style={{ paddingTop: 20 }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", marginBottom: 6 }}>Priority</div>
-                  {isEditing ? (
-                    <select name="priority" defaultValue={job.priority} className="form-input">
-                      {["Low", "Medium", "High", "Urgent"].map((p) => <option key={p} value={p}>{p}</option>)}
-                    </select>
-                  ) : (
-                    <span style={{ fontSize: 12, fontWeight: 800, color: job.priority === "Urgent" ? "#ef4444" : (job.priority === "High" ? "#f59e0b" : "#3b82f6"), textTransform: "uppercase" }}>{job.priority}</span>
+          {/* ── Money + history ── */}
+          <div className="flex min-w-0 flex-col gap-5">
+            <Card>
+              <CardHeader
+                title="Money"
+                actions={
+                  <Badge tone={job.payment_status === "Paid" ? "good" : "warn"}>
+                    {job.payment_status === "Paid" ? "Paid" : "Payment pending"}
+                  </Badge>
+                }
+              />
+              <div className="flex flex-col gap-2 px-5 pb-5">
+                <EditableField label="Quoted" kind="money" value={String(job.quoted_amount ?? 0)} display={formatMoney(Number(job.quoted_amount || 0))} onSave={moneyField("quoted_amount")} />
+                <EditableField label="Deposit collected" kind="money" value={String(job.deposit_collected ?? 0)} display={formatMoney(Number(job.deposit_collected || 0))} onSave={moneyField("deposit_collected")} />
+                <div className="flex flex-col gap-1 pb-2">
+                  <label className="flex items-center gap-2 text-xs font-medium text-ink-muted">
+                    <input
+                      type="checkbox"
+                      checked={!!job.cv_redeemed}
+                      onChange={(e) => void saveFields({ cv_redeemed: e.target.checked })}
+                      className="size-3.5 cursor-pointer accent-brand"
+                    />
+                    SG Climate Voucher used
+                  </label>
+                  {job.cv_redeemed && (
+                    <EditableField label="Voucher amount" kind="money" value={String(job.cv_amount ?? 0)} display={`−${formatMoney(Number(job.cv_amount || 0))}`} onSave={moneyField("cv_amount")} />
                   )}
                 </div>
-                <div style={{ paddingTop: 20 }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", marginBottom: 6 }}>Source</div>
-                  {isEditing ? (
-                    <select name="source" defaultValue={job.source} className="form-input">
-                      {LEAD_SOURCES.map((s) => <option key={s} value={s}>{getSourceDisplay(s)}</option>)}
-                    </select>
-                  ) : (
-                    <span style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}>{getSourceDisplay(job.source)}</span>
-                  )}
+                <EditableField label="Paid after the deposit" kind="money" value={String(job.final_payment_collected ?? 0)} display={formatMoney(Number(job.final_payment_collected || 0))} onSave={moneyField("final_payment_collected")} />
+                <div className={cn("mt-1 flex items-center justify-between rounded-xl px-4 py-3", remaining > 0 ? "bg-warn-soft text-warn" : "bg-good-soft text-good")}>
+                  <span className="text-sm font-semibold">{remaining > 0 ? "Still to collect" : "Nothing owed"}</span>
+                  <span className="text-lg font-semibold tabular-nums">{formatMoney(remaining)}</span>
                 </div>
-                <div style={{ paddingTop: 20 }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", marginBottom: 6 }}>Service Report #</div>
-                  {isEditing ? (
-                    <input name="service_report_no" defaultValue={job.service_report_no} className="form-input" />
-                  ) : (
-                    <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a", fontFamily: "monospace" }}>{job.service_report_no || "NOT FILED"}</div>
-                  )}
-                </div>
-                <div style={{ paddingTop: 20, gridColumn: "1 / -1" }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", marginBottom: 6 }}>Internal Notes</div>
-                  {isEditing ? (
-                    <textarea name="internal_notes" defaultValue={job.internal_notes} rows={2} className="form-input" style={{ width: "100%" }} />
-                  ) : (
-                    <div style={{ fontSize: 13, color: "#64748b", fontStyle: "italic" }}>{job.internal_notes || "No internal notes."}</div>
-                  )}
-                </div>
+                <EditableField
+                  label="Payment status"
+                  kind="select"
+                  value={job.payment_status || "Pending"}
+                  options={[{ value: "Pending", label: "Pending" }, { value: "Paid", label: "Paid" }]}
+                  onSave={(v) =>
+                    saveFields({
+                      payment_status: v,
+                      ...(v === "Paid" && job.payment_status !== "Paid" ? { payment_collected_at: new Date().toISOString() } : {}),
+                      ...(v === "Pending" && job.payment_status === "Paid" ? { payment_collected_at: null } : {}),
+                    })
+                  }
+                />
               </div>
-            </form>
-          )}
-        </div>
+            </Card>
 
-        {/* ── HISTORY (what changed, and what we told Google about it) ── */}
-        <div style={{ background: "#fff", borderRadius: 16, border: "1px solid #e2e8f0", overflow: "hidden" }}>
-          <button type="button" onClick={() => setShowHistoryPanel(!showHistoryPanel)}
-            style={{ width: "100%", padding: "18px 24px", background: "none", border: "none", cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", textAlign: "left" }}>
-            <span style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", textTransform: "uppercase", letterSpacing: "0.5px" }}>
-              History{initialTimeline.length > 0 ? ` (${initialTimeline.length})` : ""}
-            </span>
-            <span style={{ fontSize: 18, color: "#94a3b8", transition: "transform 0.2s", transform: showHistoryPanel ? "rotate(180deg)" : "none" }}>⌄</span>
-          </button>
-          {showHistoryPanel && (
-            <div style={{ padding: "0 24px 20px 24px", borderTop: "1px solid #f1f5f9" }}>
-              {initialTimeline.length === 0 ? (
-                <div style={{ padding: "20px 0", fontSize: 13, color: "#94a3b8", textAlign: "center" }}>
-                  No history recorded yet. Changes made from now on will appear here.
-                </div>
-              ) : (
-                initialTimeline.map((entry) => <TimelineRow key={`${entry.kind}-${entry.id}`} entry={entry} />)
-              )}
-            </div>
-          )}
+            <Card>
+              <CardHeader title="History" subtitle="What changed, and what we told Google Calendar." />
+              <JobHistory entries={initialTimeline} />
+            </Card>
+          </div>
         </div>
       </div>
 
-      {/* ══ SITE VISIT MODAL ══ */}
-      {showSiteVisitModal && (
-        <SiteVisitModal job={job} loading={loading} onClose={() => setShowSiteVisitModal(false)} onSubmit={handleSiteVisitSubmit} />
-      )}
-
-      {/* ══ QUOTATION MODAL ══ */}
-      {showQuotationModal && (
-        <QuotationModal job={job} loading={loading} onClose={() => setShowQuotationModal(false)} onSubmit={handleQuotationSubmit} />
-      )}
-
-      {/* ══ WHATSAPP TEMPLATE MODAL ══ */}
-      {showWhatsAppTemplate && (
-        <WhatsAppTemplateModal whatsappText={whatsappText} onClose={() => setShowWhatsAppTemplate(false)} />
-      )}
-
-      {/* ══ INVOICE MODAL ══ */}
+      {/* ── Step panels ── */}
+      {showSiteVisitModal && <SiteVisitModal job={job} loading={loading} onClose={() => setShowSiteVisitModal(false)} onSubmit={handleSiteVisitSubmit} />}
+      {showQuotationModal && <QuotationModal job={job} loading={loading} onClose={() => setShowQuotationModal(false)} onSubmit={handleQuotationSubmit} />}
+      {showWhatsAppTemplate && <WhatsAppTemplateModal whatsappText={whatsappText} link={quoteLink} onClose={() => setShowWhatsAppTemplate(false)} />}
+      {showConfirmJobModal && <ConfirmJobModal job={job} loading={loading} onClose={() => setShowConfirmJobModal(false)} onSubmit={handleConfirmJobSubmit} />}
+      {showSecondVisitModal && <SecondVisitModal job={job} loading={loading} onClose={() => setShowSecondVisitModal(false)} onSubmit={handleSecondVisitSubmit} />}
+      {showCompleteJobModal && <CompleteJobModal job={job} loading={loading} targetStage={targetStage} onClose={() => setShowCompleteJobModal(false)} onSubmit={handleCompleteJobSubmit} />}
+      {showWhatsAppComposer && <WhatsAppComposer job={job} open onClose={() => setShowWhatsAppComposer(false)} />}
       {showInvoiceModal && (
-        <InvoicePreviewModal job={job} onClose={() => setShowInvoiceModal(false)} documentType={documentMode} onUpdateJob={(updates) => setJob({ ...job, ...updates })} />
+        <InvoicePreviewModal job={job} onClose={() => setShowInvoiceModal(false)} documentType={documentMode} quoteDeposit={quote?.deposit} onUpdateJob={(updates) => setJob((prev: any) => ({ ...prev, ...updates }))} />
       )}
 
-      {/* ══ CONFIRM JOB MODAL ══ */}
-      {showConfirmJobModal && (
-        <ConfirmJobModal job={job} loading={loading} onClose={() => setShowConfirmJobModal(false)} onSubmit={handleConfirmJobSubmit} />
-      )}
+      <Modal
+        open={showLost}
+        onClose={() => setShowLost(false)}
+        size="sm"
+        title="Mark this job as lost?"
+        description="It leaves the board and its calendar events are removed. What was scheduled stays in the office notes, and you can reopen it later."
+        footer={
+          <>
+            <Button onClick={() => setShowLost(false)} disabled={closing}>Cancel</Button>
+            <Button variant="primary" onClick={markLost} loading={closing}>Mark as lost</Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <Field label="Why didn't it go ahead?" htmlFor="lost-reason">
+            <Select id="lost-reason" value={lostReason} onChange={(e) => setLostReason(e.target.value)}>
+              {LOSS_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
+            </Select>
+          </Field>
+          {lostReason === "Other" && (
+            <Field label="Reason" htmlFor="lost-other">
+              <Input id="lost-other" autoFocus maxLength={200} value={lostOther} onChange={(e) => setLostOther(e.target.value)} />
+            </Field>
+          )}
+        </div>
+      </Modal>
 
-      {/* ══ SECOND VISIT MODAL ══ */}
-      {showSecondVisitModal && (
-        <SecondVisitModal job={job} loading={loading} onClose={() => setShowSecondVisitModal(false)} onSubmit={handleSecondVisitSubmit} />
-      )}
-
-      {/* ══ COMPLETE JOB MODAL ══ */}
-      {showCompleteJobModal && (
-        <CompleteJobModal job={job} loading={loading} targetStage={targetStage} onClose={() => setShowCompleteJobModal(false)} onSubmit={handleCompleteJobSubmit} />
-      )}
+      <Modal
+        open={showDelete}
+        onClose={() => setShowDelete(false)}
+        size="sm"
+        tone="danger"
+        title="Delete this job for good?"
+        description="The job and its Google Calendar events are removed and can't be brought back. If it just didn't go ahead, mark it as lost instead."
+        footer={
+          <>
+            <Button onClick={() => setShowDelete(false)} disabled={deleting}>Keep it</Button>
+            <Button variant="danger" onClick={confirmDelete} loading={deleting}>Delete job</Button>
+          </>
+        }
+      />
     </>
   );
 }

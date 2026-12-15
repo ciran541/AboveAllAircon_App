@@ -13,9 +13,9 @@ export default function UsersLoading() {
         <div className="skel" style={{ width: 130, height: 40, borderRadius: 8 }} />
       </div>
 
-      <div style={{ background: "#fff", borderRadius: 12, border: "1px solid #e2e8f0", overflow: "hidden" }}>
+      <div style={{ background: "#fff", borderRadius: 12, border: "1px solid #e8e2d8", overflow: "hidden" }}>
         {Array.from({ length: 6 }).map((_, i) => (
-          <div key={i} style={{ display: "flex", alignItems: "center", gap: 16, padding: "16px 20px", borderTop: i === 0 ? "none" : "1px solid #f1f5f9" }}>
+          <div key={i} style={{ display: "flex", alignItems: "center", gap: 16, padding: "16px 20px", borderTop: i === 0 ? "none" : "1px solid #f3f0ea" }}>
             <div className="skel skel-circle" style={{ width: 36, height: 36 }} />
             <div style={{ display: "flex", flexDirection: "column", gap: 6, flex: 1 }}>
               <div className="skel skel-text" style={{ width: 160 }} />

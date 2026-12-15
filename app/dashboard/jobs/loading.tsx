@@ -10,7 +10,7 @@ export default function JobsLoading() {
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
       {/* ── Header Skeleton ── */}
       <div style={{
-        padding: "20px 28px", borderBottom: "1px solid #e4e9f0", background: "#fff",
+        padding: "20px 28px", borderBottom: "1px solid #e8e2d8", background: "#fff",
         display: "flex", flexDirection: "column", gap: 16, flexShrink: 0,
       }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>

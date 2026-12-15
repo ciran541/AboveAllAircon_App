@@ -22,10 +22,12 @@ export const CALENDAR_JOB_FIELDS = [
   "second_visit_date",
   "second_visit_time",
   "notes",
+  // Contact details are in the event title and description.
+  "customer_name",
+  "customer_phone",
+  "customer_address",
+  "customer_unit_type",
 ] as const;
-
-/** Customer columns embedded in a Calendar event's summary/description. */
-export const CALENDAR_CUSTOMER_FIELDS = ["name", "phone", "address", "unit_type"] as const;
 
 /**
  * Never diff these. The sync processor writes the *_event_id columns back
@@ -39,7 +41,6 @@ const IGNORED_FIELDS = new Set([
   "id",
   "created_at",
   "updated_at",
-  "customers",
 ]);
 
 export type FieldChange = { field: string; from: unknown; to: unknown };
@@ -110,9 +111,4 @@ export function diffJob(
 /** True when any changed field would alter the Google Calendar event. */
 export function affectsCalendar(changes: FieldChange[]): boolean {
   return changes.some((c) => (CALENDAR_JOB_FIELDS as readonly string[]).includes(c.field));
-}
-
-/** True when a customer edit would alter the events of that customer's jobs. */
-export function customerAffectsCalendar(changes: FieldChange[]): boolean {
-  return changes.some((c) => (CALENDAR_CUSTOMER_FIELDS as readonly string[]).includes(c.field));
 }

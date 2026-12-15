@@ -63,10 +63,9 @@ export default async function SyncHealthPage({
 
   const jobNames: Record<string, string> = {};
   if (jobIds.length > 0) {
-    const { data: jobs } = await admin.from("jobs").select("id, customers(name)").in("id", jobIds);
+    const { data: jobs } = await admin.from("jobs").select("id, customer_name").in("id", jobIds);
     for (const job of (jobs as any[]) ?? []) {
-      const customer = Array.isArray(job.customers) ? job.customers[0] : job.customers;
-      if (customer?.name) jobNames[job.id] = customer.name;
+      if (job.customer_name) jobNames[job.id] = job.customer_name;
     }
   }
 

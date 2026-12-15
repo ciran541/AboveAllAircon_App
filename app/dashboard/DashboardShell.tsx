@@ -4,18 +4,24 @@ import { useState } from 'react'
 import Sidebar from './Sidebar'
 import type { UserRole } from '@/lib/auth'
 import Image from 'next/image'
+import { ToastProvider } from '@/components/ui/Toast'
+import CommandPalette from '@/components/CommandPalette'
+import LiveUpdates from '@/components/LiveUpdates'
 
 interface DashboardShellProps {
   children: React.ReactNode
   email: string
   fullName: string
   role: UserRole
+  alertCount?: number
+  userId?: string
 }
 
-export default function DashboardShell({ children, email, fullName, role }: DashboardShellProps) {
+export default function DashboardShell({ children, email, fullName, role, alertCount = 0, userId }: DashboardShellProps) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
 
   return (
+    <ToastProvider>
     <div className="dashboard-shell">
       {/* Mobile Topbar */}
       <header className="mobile-topbar">
@@ -34,6 +40,7 @@ export default function DashboardShell({ children, email, fullName, role }: Dash
         email={email} 
         fullName={fullName} 
         role={role} 
+        alertCount={alertCount}
         isOpen={isSidebarOpen} 
         onClose={() => setIsSidebarOpen(false)} 
       />
@@ -41,6 +48,9 @@ export default function DashboardShell({ children, email, fullName, role }: Dash
       <main className="dashboard-main">
         {children}
       </main>
+      <CommandPalette isAdmin={role !== 'staff'} />
+      {userId && role !== 'staff' && <LiveUpdates userId={userId} />}
     </div>
+    </ToastProvider>
   )
 }

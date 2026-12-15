@@ -6,8 +6,15 @@ import { Job, STAGES } from "./JobsClient";
 import { saveJob } from "@/app/actions/jobActions";
 import { createClient } from "@/lib/supabase/client";
 import { JOB_STAGES, UNIT_TYPES, LEAD_SOURCES, getSourceDisplay } from "@/lib/constants";
+import { formatForStorage, phoneMatchKey } from "@/lib/phone";
+import { Button } from "@/components/ui/Button";
+import { Field, Input, Select, Textarea } from "@/components/ui/Field";
+import { Modal } from "@/components/ui/Modal";
+import { cn } from "@/components/ui/cn";
+import PostalLookup from "@/components/PostalLookup";
 
-type Customer = { id: string; name: string; phone: string | null; address: string | null; unit_type?: string | null; };
+/** Earlier jobs found for the number being typed — a hint, not a record. */
+type EarlierJobs = { count: number; latestId: string; latestService: string | null; latestAt: string };
 
 export default function JobModal({
   job,
@@ -29,7 +36,10 @@ export default function JobModal({
   const [formData, setFormData] = useState<Partial<Job>>(
     job || {
       stage: "Quotation Sent",
-      customer_id: "",
+      customer_name: "",
+      customer_phone: "",
+      customer_address: "",
+      customer_unit_type: "",
       service_type: "Installation",
       ac_brand: "",
       unit_count: 1,
@@ -65,67 +75,69 @@ export default function JobModal({
     }));
   };
 
-  const [customers, setCustomers] = useState<Customer[]>([]);
-  // For new jobs — default to new customer form
-  const [isNewCustomer, setIsNewCustomer] = useState(isNew ? true : false);
-  const [newCustomer, setNewCustomer] = useState({ name: "", phone: "", address: "", unit_type: "" });
-
-  const [customerSearch, setCustomerSearch] = useState("");
-  const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
-
-  const supabase = createClient();
+  // Every job is its own customer, but it still helps to know someone has
+  // called before. Looked up from earlier jobs once a full number is typed.
+  const phoneKey = phoneMatchKey(formData.customer_phone || "");
+  const [lookup, setLookup] = useState<{ key: string; result: EarlierJobs | null } | null>(null);
+  // Only show a result for the number currently in the box.
+  const earlierJobs = phoneKey && lookup?.key === phoneKey ? lookup.result : null;
 
   useEffect(() => {
-    supabase.from("customers").select("*").order("name").then(({ data }) => {
-      if (data) setCustomers(data);
-    });
-    // Pre-fill customer search if editing
-    if (!isNew && job?.customers?.name) {
-      setCustomerSearch(job.customers.name);
-    }
-  }, []);
-
-  const filteredCustomers = customers.filter(
-    (c) =>
-      c.name.toLowerCase().includes(customerSearch.toLowerCase()) ||
-      (c.phone && c.phone.includes(customerSearch)),
-  );
-
-  const handleSelectCustomer = (c: Customer) => {
-    setFormData({ ...formData, customer_id: c.id });
-    setCustomerSearch(c.name);
-    setShowCustomerDropdown(false);
-    setIsNewCustomer(false);
-  };
+    if (!phoneKey) return;
+    const key = phoneKey;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      // Stored numbers can contain spaces ("8590 5930"), so match loosely on
+      // the last four digits, then confirm on the normalised number.
+      let query = createClient()
+        .from("jobs")
+        .select("id, created_at, service_type, customer_phone")
+        .ilike("customer_phone", `%${key.slice(-4)}%`)
+        .order("created_at", { ascending: false })
+        .limit(25);
+      if (job?.id) query = query.neq("id", job.id);
+      const { data } = await query;
+      if (cancelled) return;
+      const matches = (data ?? []).filter((row: any) => phoneMatchKey(row.customer_phone) === key);
+      setLookup({
+        key,
+        result: matches.length
+          ? {
+              count: matches.length,
+              latestId: matches[0].id,
+              latestService: matches[0].service_type,
+              latestAt: matches[0].created_at,
+            }
+          : null,
+      });
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [phoneKey, job?.id]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError(null);
 
-    if (!isNewCustomer && !formData.customer_id) {
-      setError("Please select a customer or fill in the new customer form.");
+    const name = (formData.customer_name || "").trim();
+    if (!name) {
+      setError("Please add the customer's name.");
       setLoading(false);
       return;
     }
 
-    let finalCustomerId = formData.customer_id;
-
-    let newCustomerData;
-    if (isNewCustomer) {
-      newCustomerData = {
-        name: newCustomer.name.trim() || "Unknown Customer",
-        phone: newCustomer.phone || null,
-        address: newCustomer.address || null,
-        unit_type: newCustomer.unit_type || null,
-      };
-    }
-
-    const dataToSave: any = { ...formData, customer_id: finalCustomerId };
-    delete dataToSave.customers;
-    delete dataToSave.customer_name;
-    delete dataToSave.phone;
-    delete dataToSave.address;
+    const dataToSave: any = {
+      ...formData,
+      customer_name: name,
+      // Same storage format the booking assistant uses (local 8 digits for
+      // SG numbers), so search and the "called before" hint line up.
+      customer_phone: formatForStorage(formData.customer_phone) ?? ((formData.customer_phone || "").trim() || null),
+      customer_address: (formData.customer_address || "").trim() || null,
+      customer_unit_type: formData.customer_unit_type || null,
+    };
 
     if (!dataToSave.visit_date) dataToSave.visit_date = null;
     if (!dataToSave.job_date) dataToSave.job_date = null;
@@ -139,7 +151,7 @@ export default function JobModal({
       dataToSave.created_by = userId;
     }
 
-    const response = await saveJob(dataToSave, newCustomerData);
+    const response = await saveJob(dataToSave);
 
     if (response.error) {
       setError(response.error);
@@ -154,234 +166,155 @@ export default function JobModal({
   };
 
 
-  return (
-    <div
-      style={{ position: "fixed", inset: 0, zIndex: 100, background: "rgba(15,23,42,0.45)", backdropFilter: "blur(8px)", display: "flex", alignItems: "center", justifyContent: "center", padding: "20px" }}
-    >
-      <div
-        style={{ background: "#fff", width: "100%", maxWidth: "600px", maxHeight: "90vh", borderRadius: "24px", boxShadow: "0 25px 50px -12px rgba(0,0,0,0.18)", display: "flex", flexDirection: "column", overflow: "hidden", border: "1px solid #f1f5f9" }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div style={{ padding: "24px 32px", borderBottom: "1px solid #f1f5f9", display: "flex", justifyContent: "space-between", alignItems: "center", background: "#fafafa" }}>
-          <div>
-            <h2 style={{ fontSize: "18px", fontWeight: 800, color: "#0f172a", margin: 0 }}>{isNew ? "Create New Job" : "Edit Job"}</h2>
-            <p style={{ fontSize: "13px", color: "#64748b", margin: "4px 0 0 0" }}>{isNew ? "Fill in customer and job details" : `Job ID: ${job!.id}`}</p>
-          </div>
-          <button onClick={onClose} style={{ width: 32, height: 32, borderRadius: "50%", border: "1px solid #e2e8f0", background: "#fff", color: "#64748b", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>✕</button>
-        </div>
+  const segment = (active: boolean) =>
+    cn(
+      "h-8 rounded-lg px-3 text-[13px] font-medium transition-colors",
+      active ? "bg-surface text-ink shadow-card" : "text-ink-muted hover:text-ink"
+    );
 
-        <div style={{ flex: 1, overflowY: "auto", padding: "32px" }}>
-          {error && (
-            <div style={{ marginBottom: 20, padding: "12px 16px", background: "#fef2f2", border: "1px solid #fee2e2", borderRadius: 12, color: "#dc2626", fontSize: 13, fontWeight: 500 }}>
-              ⚠️ {error}
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      size="md"
+      title={isNew ? "New job" : "Edit job"}
+      description={isNew ? "Just the basics for now. You can add the rest from the job page later." : undefined}
+      footer={
+        <>
+          <Button onClick={onClose} disabled={loading}>Cancel</Button>
+          <Button type="submit" form="job-form" variant="primary" loading={loading}>
+            {isNew ? "Create job" : "Save changes"}
+          </Button>
+        </>
+      }
+    >
+      <form id="job-form" onSubmit={handleSave} className="flex flex-col gap-6">
+        {error && (
+          <div role="alert" className="rounded-xl border border-bad/25 bg-bad-soft px-4 py-3 text-[13px] text-bad">
+            {error}
+          </div>
+        )}
+
+        {/* ── Customer ── */}
+        <section className="flex flex-col gap-3">
+          <h3 className="text-sm font-semibold text-ink">Who it&apos;s for</h3>
+          <Field label="Name" required htmlFor="job-customer-name">
+            <Input
+              id="job-customer-name"
+              required
+              autoFocus={isNew}
+              placeholder="e.g. Tan Wei Ming"
+              value={formData.customer_name || ""}
+              onChange={(e) => setFormData({ ...formData, customer_name: e.target.value })}
+            />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Phone" htmlFor="job-customer-phone">
+              <Input
+                id="job-customer-phone"
+                inputMode="tel"
+                placeholder="9123 4567"
+                value={formData.customer_phone || ""}
+                onChange={(e) => setFormData({ ...formData, customer_phone: e.target.value })}
+              />
+            </Field>
+            <Field label="Unit type" htmlFor="job-customer-unit">
+              <Select
+                id="job-customer-unit"
+                value={formData.customer_unit_type || ""}
+                onChange={(e) => setFormData({ ...formData, customer_unit_type: e.target.value })}
+              >
+                <option value="">Not sure yet</option>
+                {UNIT_TYPES.map((ut) => <option key={ut} value={ut}>{ut}</option>)}
+              </Select>
+            </Field>
+          </div>
+          {earlierJobs && (
+            <div className="rounded-xl border border-warn/25 bg-warn-soft px-3.5 py-2.5 text-[13px] leading-relaxed text-warn">
+              This number has called before: {earlierJobs.count} earlier job{earlierJobs.count === 1 ? "" : "s"}, most recently{" "}
+              {earlierJobs.latestService ? `${earlierJobs.latestService.toLowerCase()} on ` : ""}
+              {new Date(earlierJobs.latestAt).toLocaleDateString("en-SG", { day: "numeric", month: "short", year: "numeric" })}.{" "}
+              <a href={`/dashboard/jobs/${earlierJobs.latestId}`} target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-2">
+                Open it
+              </a>
             </div>
           )}
+          <Field label="Address" htmlFor="job-customer-address">
+            <Input
+              id="job-customer-address"
+              placeholder="Block, street, unit number"
+              value={formData.customer_address || ""}
+              onChange={(e) => setFormData({ ...formData, customer_address: e.target.value })}
+            />
+          </Field>
+          <PostalLookup onPick={(address) => setFormData((prev) => ({ ...prev, customer_address: address }))} />
+        </section>
 
-          <form onSubmit={handleSave} style={{ display: "flex", flexDirection: "column", gap: "28px" }}>
+        {/* ── Job ── */}
+        <section className="flex flex-col gap-3">
+          <h3 className="text-sm font-semibold text-ink">The job</h3>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Service" htmlFor="job-service">
+              <Select id="job-service" value={formData.service_type || "Installation"} onChange={(e) => setFormData({ ...formData, service_type: e.target.value })}>
+                <option value="Installation">Installation</option>
+                <option value="Servicing">Servicing</option>
+              </Select>
+            </Field>
+            <Field label="How they found us" htmlFor="job-source">
+              <Select id="job-source" value={formData.source || "Meta"} onChange={(e) => setFormData({ ...formData, source: e.target.value })}>
+                {LEAD_SOURCES.map((s) => <option key={s} value={s}>{getSourceDisplay(s)}</option>)}
+              </Select>
+            </Field>
+          </div>
+        </section>
 
-            {/* ── Customer Section ── */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <label style={{ fontSize: 12, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                  Customer Information
-                </label>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button
-                    type="button"
-                    onClick={() => setIsNewCustomer(true)}
-                    style={{
-                      fontSize: 12, fontWeight: 700, padding: "4px 12px", borderRadius: 8, border: "none", cursor: "pointer", transition: "all 0.2s",
-                      background: isNewCustomer ? "#0f172a" : "#f1f5f9",
-                      color: isNewCustomer ? "#fff" : "#64748b",
-                    }}
-                  >New Customer</button>
-                  <button
-                    type="button"
-                    onClick={() => setIsNewCustomer(false)}
-                    style={{
-                      fontSize: 12, fontWeight: 700, padding: "4px 12px", borderRadius: 8, border: "none", cursor: "pointer", transition: "all 0.2s",
-                      background: !isNewCustomer ? "#0f172a" : "#f1f5f9",
-                      color: !isNewCustomer ? "#fff" : "#64748b",
-                    }}
-                  >Existing Customer</button>
-                </div>
+        {/* ── When ── */}
+        <section className="flex flex-col gap-3 rounded-2xl border border-line bg-canvas p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-ink">{skipVisit ? "Installation" : "Site visit"}</h3>
+            <div className="inline-flex rounded-[10px] bg-surface-muted p-1">
+              <button type="button" className={segment(!skipVisit)} onClick={() => toggleSkipVisit(false)}>Book a site visit</button>
+              <button type="button" className={segment(skipVisit)} onClick={() => toggleSkipVisit(true)}>Go straight to install</button>
+            </div>
+          </div>
+
+          {skipVisit ? (
+            <>
+              <p className="text-[13px] leading-relaxed text-ink-muted">
+                No site visit for this job.{isNew ? " It starts at Quotation Sent so you can quote straight away." : ""}{" "}Leave the date blank if it isn&apos;t confirmed yet.
+              </p>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Installation date" htmlFor="job-date">
+                  <Input id="job-date" type="date" value={formData.job_date || ""} onChange={(e) => setFormData({ ...formData, job_date: e.target.value })} />
+                </Field>
+                <Field label="Time">
+                  <TimePicker value={formData.job_time || ""} onChange={(val) => setFormData({ ...formData, job_time: val })} />
+                </Field>
               </div>
-
-              {isNewCustomer ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: 14, padding: "20px", background: "#f8fafc", borderRadius: 16, border: "1px dashed #cbd5e1" }}>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: "#1e293b" }}>✨ New Customer Details</div>
-                  <input className="form-input" placeholder="Full Name" value={newCustomer.name} onChange={(e) => setNewCustomer({ ...newCustomer, name: e.target.value })} />
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                    <input className="form-input" placeholder="Phone Number" value={newCustomer.phone} onChange={(e) => setNewCustomer({ ...newCustomer, phone: e.target.value })} />
-                    <select className="form-input" value={newCustomer.unit_type} onChange={(e) => setNewCustomer({ ...newCustomer, unit_type: e.target.value })}>
-                      <option value="">Unit Type (optional)</option>
-                      {UNIT_TYPES.map((ut) => <option key={ut} value={ut}>{ut}</option>)}
-                    </select>
-                  </div>
-                  <input className="form-input" placeholder="Address" value={newCustomer.address} onChange={(e) => setNewCustomer({ ...newCustomer, address: e.target.value })} />
-                </div>
-              ) : (
-                <div style={{ position: "relative" }}>
-                  <input
-                    className="form-input"
-                    placeholder="Search existing customer by name or phone..."
-                    value={customerSearch}
-                    onFocus={() => setShowCustomerDropdown(true)}
-                    onChange={(e) => { setCustomerSearch(e.target.value); setShowCustomerDropdown(true); formData.customer_id && setFormData({ ...formData, customer_id: "" }); }}
-                    style={{ paddingRight: 40 }}
-                  />
-                  <div style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", color: "#94a3b8" }}>🔍</div>
-                  {showCustomerDropdown && (
-                    <div style={{ position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, background: "#fff", border: "1px solid #e2e8f0", borderRadius: 12, boxShadow: "0 10px 15px -3px rgba(0,0,0,0.1)", zIndex: 10, maxHeight: 200, overflowY: "auto" }}>
-                      {filteredCustomers.length > 0 ? filteredCustomers.map((c) => (
-                        <div key={c.id} onClick={() => handleSelectCustomer(c)}
-                          style={{ padding: "12px 16px", cursor: "pointer", borderBottom: "1px solid #f1f5f9", transition: "background 0.15s" }}
-                          onMouseEnter={(e) => (e.currentTarget.style.background = "#f8fafc")}
-                          onMouseLeave={(e) => (e.currentTarget.style.background = "#fff")}>
-                          <div style={{ fontSize: 14, fontWeight: 600, color: "#1e293b" }}>{c.name}</div>
-                          <div style={{ fontSize: 12, color: "#64748b" }}>{c.phone || "No phone"} • {c.address || "No address"}</div>
-                        </div>
-                      )) : (
-                        <div style={{ padding: 16, textAlign: "center", fontSize: 13, color: "#94a3b8" }}>
-                          No match. <button type="button" onClick={() => setIsNewCustomer(true)} style={{ color: "#2563eb", fontWeight: 600, background: "none", border: "none", cursor: "pointer" }}>Create new?</button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  {showCustomerDropdown && <div style={{ position: "fixed", inset: 0, zIndex: 9 }} onClick={() => setShowCustomerDropdown(false)} />}
-                </div>
-              )}
+            </>
+          ) : (
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Visit date" required htmlFor="job-visit-date">
+                <Input id="job-visit-date" type="date" required value={formData.visit_date || ""} onChange={(e) => setFormData({ ...formData, visit_date: e.target.value })} />
+              </Field>
+              <Field label="Time" required>
+                <TimePicker value={formData.visit_time || ""} onChange={(val) => setFormData({ ...formData, visit_time: val })} />
+              </Field>
             </div>
+          )}
+        </section>
 
-            {/* ── Job Details ── */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-              <label style={{ fontSize: 12, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.05em" }}>Job Details</label>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-                <div className="form-group">
-                  <label className="form-label">Service Type</label>
-                  <select className="form-input" value={formData.service_type || "Installation"} onChange={(e) => setFormData({ ...formData, service_type: e.target.value })}>
-                    <option value="Installation">Installation</option>
-                    <option value="Servicing">Servicing</option>
-                  </select>
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Lead Source</label>
-                  <select className="form-input" value={formData.source || "Meta"} onChange={(e) => setFormData({ ...formData, source: e.target.value })}>
-                    {LEAD_SOURCES.map((s) => <option key={s} value={s}>{getSourceDisplay(s)}</option>)}
-                  </select>
-                </div>
-                {/* Priority, Assignment, and Financials are currently hidden per request */}
-                {/* 
-                <div className="form-group">
-                  <label className="form-label">Priority</label>
-                  <select className="form-input" value={formData.priority || "Medium"} onChange={(e) => setFormData({ ...formData, priority: e.target.value })}>
-                    <option value="Low">Low</option>
-                    <option value="Medium">Medium</option>
-                    <option value="High">High</option>
-                    <option value="Urgent">Urgent</option>
-                  </select>
-                </div>
-                */}
-              </div>
-            </div>
-
-            {/* ── Visit Schedule ── */}
-            <div style={{ padding: "24px", background: "#f8fafc", borderRadius: 20, border: "1px solid #e2e8f0", display: "flex", flexDirection: "column", gap: 16 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-                <label style={{ fontSize: 12, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                  {skipVisit ? "Installation Schedule" : "Visit Schedule"}
-                </label>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button
-                    type="button"
-                    onClick={() => toggleSkipVisit(false)}
-                    style={{
-                      fontSize: 12, fontWeight: 700, padding: "4px 12px", borderRadius: 8, border: "none", cursor: "pointer", transition: "all 0.2s",
-                      background: !skipVisit ? "#0f172a" : "#e2e8f0",
-                      color: !skipVisit ? "#fff" : "#64748b",
-                    }}
-                  >Site Visit</button>
-                  <button
-                    type="button"
-                    onClick={() => toggleSkipVisit(true)}
-                    style={{
-                      fontSize: 12, fontWeight: 700, padding: "4px 12px", borderRadius: 8, border: "none", cursor: "pointer", transition: "all 0.2s",
-                      background: skipVisit ? "#0f172a" : "#e2e8f0",
-                      color: skipVisit ? "#fff" : "#64748b",
-                    }}
-                  >Skip — Direct Installation</button>
-                </div>
-              </div>
-
-              {skipVisit ? (
-                <>
-                  <div style={{ fontSize: 12, color: "#64748b", lineHeight: 1.5 }}>
-                    No site visit for this job.{isNew ? " It starts at Quotation Sent so you can quote straight away." : ""} Leave the installation date blank if it isn't confirmed yet.
-                  </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-                    <div className="form-group">
-                      <label className="form-label">Installation Date</label>
-                      <input type="date" className="form-input" value={formData.job_date || ""} onChange={(e) => setFormData({ ...formData, job_date: e.target.value })} />
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label">Installation Time</label>
-                      <TimePicker value={formData.job_time || ""} onChange={(val) => setFormData({ ...formData, job_time: val })} />
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-                  <div className="form-group">
-                    <label className="form-label">Visit Date *</label>
-                    <input type="date" required className="form-input" value={formData.visit_date || ""} onChange={(e) => setFormData({ ...formData, visit_date: e.target.value })} />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Visit Time *</label>
-                    <TimePicker value={formData.visit_time || ""} onChange={(val) => setFormData({ ...formData, visit_time: val })} />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* ── Assignment & Financials (Hidden) ── */}
-            {/*
-            <div style={{ padding: "24px", background: "#f8fafc", borderRadius: 20, border: "1px solid #e2e8f0", display: "flex", flexDirection: "column", gap: 16 }}>
-              <label style={{ fontSize: 12, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.05em" }}>Assignment & Financials</label>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-                <div className="form-group">
-                  <label className="form-label">Assign Technician</label>
-                  <select className="form-input" value={formData.assigned_to || ""} onChange={(e) => setFormData({ ...formData, assigned_to: e.target.value || null })}>
-                    <option value="">-- Unassigned --</option>
-                    {staffProfiles.map((s: any) => (
-                      <option key={s.id} value={s.id}>{s.full_name || s.email}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Quoted Amount ($)</label>
-                  <input type="number" step="0.01" className="form-input" style={{ fontWeight: 700, color: "#2563eb" }} value={formData.quoted_amount || ""} onChange={(e) => setFormData({ ...formData, quoted_amount: parseFloat(e.target.value) || 0 })} />
-                </div>
-              </div>
-            </div>
-            */}
-
-            {/* ── Notes ── */}
-            <div className="form-group">
-              <label className="form-label">Notes</label>
-              <textarea className="form-input" rows={3} placeholder="Any initial details or instructions..." value={formData.notes || ""} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} />
-            </div>
-
-            {/* ── Actions ── */}
-            <div style={{ display: "flex", gap: 12, paddingTop: 8, borderTop: "1px solid #f1f5f9" }}>
-              <button type="button" className="btn-secondary" style={{ flex: 1, padding: 14 }} onClick={onClose} disabled={loading}>Cancel</button>
-              <button type="submit" className="btn-primary" style={{ flex: 2, padding: 14, background: "#0f172a", boxShadow: "0 4px 6px -1px rgba(0,0,0,0.15)" }} disabled={loading}>
-                {loading ? "Saving..." : isNew ? "Create Job" : "Update Job"}
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-    </div>
+        {/* ── Notes ── */}
+        <Field label="Notes" htmlFor="job-notes" hint="Anything the engineer should know before going.">
+          <Textarea
+            id="job-notes"
+            rows={3}
+            placeholder="e.g. Low ceiling in the master bedroom"
+            value={formData.notes || ""}
+            onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+          />
+        </Field>
+      </form>
+    </Modal>
   );
 }

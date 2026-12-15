@@ -264,8 +264,10 @@ async function main() {
   check("the booked slot stops being offered", slotAState?.available === false, JSON.stringify(slotAState));
   check("and says why", slotAState?.reason === "slot_full" || slotAState?.reason === "day_full");
 
-  // 7 — the repeat customer ---------------------------------------------------
-  console.log("\nRepeat customer");
+  // 7 — the same number again ------------------------------------------------
+  // Every job is its own customer: a second enquiry gets its own job carrying
+  // its own contact details, with the number stored in the same form.
+  console.log("\nSame number, second enquiry");
   const repeat = remember(
     await call("POST", "/api/booking/site-visit", {
       body: bookingPayload(slotB, {
@@ -278,9 +280,14 @@ async function main() {
   );
   check("a second booking succeeds", repeat.status === 201, JSON.stringify(repeat.body).slice(0, 300));
   check(
-    "and reuses the existing customer row",
-    repeat.body?.booking?.customer?.id === created.body?.booking?.customer?.id,
-    `${repeat.body?.booking?.customer?.id} vs ${created.body?.booking?.customer?.id}`
+    "as its own job",
+    repeat.body?.booking?.job_id && repeat.body?.booking?.job_id !== created.body?.booking?.job_id
+  );
+  check(
+    "with its own contact details",
+    repeat.body?.booking?.customer?.name === "Smoke Test Customer (2nd enquiry)" &&
+      repeat.body?.booking?.customer?.phone === created.body?.booking?.customer?.phone,
+    JSON.stringify(repeat.body?.booking?.customer)
   );
 
   // 8 — the race --------------------------------------------------------------

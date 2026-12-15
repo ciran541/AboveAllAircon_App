@@ -1,12 +1,14 @@
 'use client'
 
-import { useState, useTransition, useCallback } from 'react'
-import { useRouter } from 'next/navigation'
+import { useState, useCallback } from 'react'
 import WorkersTab from './WorkersTab'
 import OtEntriesTab from './OtEntriesTab'
 import BonusEntriesTab from './BonusEntriesTab'
 import PayslipsTab from './PayslipsTab'
 import * as salaryActions from '@/app/actions/salaryActions'
+import { Button, Spinner } from '@/components/ui/Button'
+import { Select } from '@/components/ui/Field'
+import { cn } from '@/components/ui/cn'
 
 interface SalaryClientProps {
   role: 'admin' | 'staff'
@@ -21,19 +23,10 @@ interface SalaryClientProps {
 
 const MONTH_NAMES = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
-function IconDollar() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="12" y1="1" x2="12" y2="23" />
-      <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
-    </svg>
-  )
-}
-
 type Tab = 'workers' | 'ot' | 'bonus' | 'payslips'
 
 export default function SalaryClient({
-  role, userId, initialWorkers, initialPayslips, initialOtEntries, initialBonusEntries, initialMonth, initialYear,
+  role, initialWorkers, initialPayslips, initialOtEntries, initialBonusEntries, initialMonth, initialYear,
 }: SalaryClientProps) {
   const [activeTab, setActiveTab] = useState<Tab>(role === 'staff' ? 'ot' : 'workers')
   const [workers, setWorkers] = useState(initialWorkers)
@@ -43,8 +36,6 @@ export default function SalaryClient({
   const [month, setMonth] = useState(initialMonth)
   const [year, setYear] = useState(initialYear)
   const [isMonthLoading, setIsMonthLoading] = useState(false)
-  const [isPending, startTransition] = useTransition()
-  const router = useRouter()
 
   // Refresh data when month/year changes
   async function changeMonthYear(m: number, y: number) {
@@ -81,12 +72,6 @@ export default function SalaryClient({
   }, [])
 
   // OT actions
-  const handleAddOtEntry = useCallback(async (data: any) => {
-    const result = await salaryActions.addOtEntry(data)
-    if (result && !('error' in result) && result.entry) setOtEntries(prev => [...prev, result.entry].sort((a: any, b: any) => a.entry_date.localeCompare(b.entry_date)))
-    return result
-  }, [])
-
   const handleAddBulkOtEntries = useCallback(async (entries: any[]) => {
     const result = await salaryActions.addBulkOtEntries(entries)
     if (result && !('error' in result) && result.entries) {
@@ -102,12 +87,6 @@ export default function SalaryClient({
   }, [])
 
   // Bonus actions
-  const handleAddBonusEntry = useCallback(async (data: any) => {
-    const result = await salaryActions.addBonusEntry(data)
-    if (result && !('error' in result) && result.entry) setBonusEntries(prev => [...prev, result.entry].sort((a: any, b: any) => a.entry_date.localeCompare(b.entry_date)))
-    return result
-  }, [])
-
   const handleAddBulkBonusEntries = useCallback(async (entries: any[]) => {
     const result = await salaryActions.addBulkBonusEntries(entries)
     if (result && !('error' in result) && result.entries) {
@@ -135,91 +114,84 @@ export default function SalaryClient({
     return result
   }, [])
 
-  const tabs: { key: Tab; label: string; icon: string }[] = [
-    { key: 'workers', label: 'Workers', icon: '👷' },
-    { key: 'ot', label: 'OT Entries', icon: '⏱' },
-    { key: 'bonus', label: 'Bonus', icon: '🎁' },
-    { key: 'payslips', label: 'Payslips', icon: '📋' },
+  const tabs: { key: Tab; label: string; count?: number }[] = [
+    { key: 'workers', label: 'Workers', count: workers.filter((w: any) => w.is_active !== false).length },
+    { key: 'ot', label: 'Overtime', count: otEntries.length },
+    { key: 'bonus', label: 'Bonuses', count: bonusEntries.length },
+    { key: 'payslips', label: 'Payslips', count: payslips.length },
   ]
 
+  const step = (delta: number) => {
+    const d = new Date(year, month - 1 + delta, 1)
+    changeMonthYear(d.getMonth() + 1, d.getFullYear())
+  }
+  const thisYear = new Date().getFullYear()
+  const years = Array.from({ length: 6 }, (_, i) => thisYear - 4 + i)
+
   return (
-    <>
-      {/* Top Bar */}
-      <div style={{
-        padding: '16px 20px', borderBottom: '1px solid #e4e9f0', background: '#fff',
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexShrink: 0,
-        flexWrap: 'wrap',
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <div style={{
-            width: 40, height: 40, background: '#f5f3ff', borderRadius: 10,
-            display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#7c3aed', flexShrink: 0,
-          }}>
-            <IconDollar />
-          </div>
+    <div className="page-fade-in flex min-h-0 flex-1 flex-col">
+      <header className="flex shrink-0 flex-col gap-4 border-b border-line bg-surface px-7 pt-5">
+        <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 style={{ fontSize: 17, fontWeight: 700, color: '#111827', letterSpacing: '-0.3px' }}>Salary Management</h1>
-            <p style={{ fontSize: 12.5, color: '#9ca3af', marginTop: 2 }}>Workers payroll, OT tracking & payslips</p>
+            <h1 className="text-xl font-semibold tracking-tight text-ink">Salary</h1>
+            <p className="mt-0.5 text-[13px] text-ink-muted">
+              {MONTH_NAMES[month]} {year} · {payslips.length ? `${payslips.length} payslips` : 'payslips not made yet'}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5" aria-label="Month">
+            <Button size="sm" variant="ghost" aria-label="Previous month" onClick={() => step(-1)} className="w-8 px-0">‹</Button>
+            <Select aria-label="Month" value={month} onChange={e => changeMonthYear(parseInt(e.target.value), year)} className="h-8 w-auto">
+              {MONTH_NAMES.slice(1).map((m, i) => <option key={i + 1} value={i + 1}>{m}</option>)}
+            </Select>
+            <Select aria-label="Year" value={year} onChange={e => changeMonthYear(month, parseInt(e.target.value))} className="h-8 w-auto">
+              {(years.includes(year) ? years : [...years, year].sort()).map(y => <option key={y} value={y}>{y}</option>)}
+            </Select>
+            <Button size="sm" variant="ghost" aria-label="Next month" onClick={() => step(1)} className="w-8 px-0">›</Button>
           </div>
         </div>
 
-        {/* Month/Year Selector */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <select value={month} onChange={e => changeMonthYear(parseInt(e.target.value), year)}
-            style={{ padding: '7px 32px 7px 10px', border: '1.5px solid #e4e9f0', borderRadius: 8, fontSize: 13, fontFamily: 'inherit', cursor: 'pointer', appearance: 'none', backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2.5'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E\")", backgroundRepeat: 'no-repeat', backgroundPosition: 'right 10px center' }}>
-            {MONTH_NAMES.slice(1).map((m, i) => <option key={i + 1} value={i + 1}>{m}</option>)}
-          </select>
-          <input type="number" min="2020" max="2030" value={year} onChange={e => changeMonthYear(month, parseInt(e.target.value) || year)}
-            style={{ width: 72, padding: '7px 10px', border: '1.5px solid #e4e9f0', borderRadius: 8, fontSize: 13, fontFamily: 'inherit', textAlign: 'center' }} />
-        </div>
-      </div>
+        <nav className="-mb-px flex gap-1 overflow-x-auto" role="tablist">
+          {tabs.map(tab => (
+            <button
+              key={tab.key}
+              role="tab"
+              aria-selected={activeTab === tab.key}
+              onClick={() => setActiveTab(tab.key)}
+              className={cn(
+                'flex shrink-0 items-center gap-1.5 border-b-2 px-3 pb-3 text-sm font-medium whitespace-nowrap transition-colors',
+                activeTab === tab.key ? 'border-brand text-ink' : 'border-transparent text-ink-muted hover:text-ink'
+              )}
+            >
+              {tab.label}
+              {tab.count !== undefined && (
+                <span className={cn('rounded-full px-1.5 text-xs tabular-nums', activeTab === tab.key ? 'bg-brand-soft text-brand' : 'bg-surface-muted text-ink-muted')}>
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          ))}
+        </nav>
+      </header>
 
-      {/* Tabs — horizontally scrollable on mobile */}
-      <div style={{ padding: '0 20px', background: '#fff', borderBottom: '1px solid #e4e9f0', display: 'flex', gap: 0, overflowX: 'auto', WebkitOverflowScrolling: 'touch', scrollbarWidth: 'none' }}>
-        {tabs.map(tab => (
-          <button key={tab.key} onClick={() => setActiveTab(tab.key)}
-            style={{
-              padding: '12px 16px', background: 'none', border: 'none', borderBottom: activeTab === tab.key ? '2px solid #7c3aed' : '2px solid transparent',
-              color: activeTab === tab.key ? '#7c3aed' : '#64748b', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', transition: 'all 0.15s',
-              whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0,
-            }}>
-            <span style={{ fontSize: 14 }}>{tab.icon}</span>
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Content — all tabs stay mounted; CSS hides inactive ones to avoid remount cost */}
-      <div style={{ padding: '20px', flex: 1, overflowY: 'auto', position: 'relative' }}>
-        {/* Month-switch loading overlay */}
+      {/* All tabs stay mounted; inactive ones are hidden to avoid remount cost. */}
+      <div className="relative flex-1 overflow-y-auto px-7 py-6">
         {isMonthLoading && (
-          <div style={{
-            position: 'absolute', inset: 0, zIndex: 10,
-            background: 'rgba(255,255,255,0.72)',
-            backdropFilter: 'blur(2px)',
-            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12,
-          }}>
-            <div style={{
-              width: 36, height: 36, borderRadius: '50%',
-              border: '3px solid #e4e9f0',
-              borderTopColor: '#7c3aed',
-              animation: 'salary-spin 0.7s linear infinite',
-            }} />
-            <span style={{ fontSize: 13, fontWeight: 600, color: '#7c3aed', letterSpacing: '-0.2px' }}>Loading…</span>
-            <style>{`@keyframes salary-spin { to { transform: rotate(360deg); } }`}</style>
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-surface/70 backdrop-blur-[2px]">
+            <Spinner className="size-6 text-brand" />
+            <span className="text-[13px] font-medium text-ink-soft">Loading {MONTH_NAMES[month]}…</span>
           </div>
         )}
 
-        <div style={{ display: activeTab === 'workers' ? undefined : 'none' }}>
+        <div hidden={activeTab !== 'workers'}>
           <WorkersTab workers={workers} role={role} onCreateWorker={handleCreateWorker} onUpdateWorker={handleUpdateWorker} onDeleteWorker={handleDeleteWorker} />
         </div>
-        <div style={{ display: activeTab === 'ot' ? undefined : 'none' }}>
-          <OtEntriesTab workers={workers} entries={otEntries} month={month} year={year} userId={userId} onAddEntry={handleAddOtEntry} onAddBulkEntries={handleAddBulkOtEntries} onDeleteEntry={handleDeleteOtEntry} />
+        <div hidden={activeTab !== 'ot'}>
+          <OtEntriesTab workers={workers} entries={otEntries} month={month} year={year} onAddBulkEntries={handleAddBulkOtEntries} onDeleteEntry={handleDeleteOtEntry} />
         </div>
-        <div style={{ display: activeTab === 'bonus' ? undefined : 'none' }}>
-          <BonusEntriesTab workers={workers} entries={bonusEntries} month={month} year={year} userId={userId} onAddEntry={handleAddBonusEntry} onAddBulkEntries={handleAddBulkBonusEntries} onDeleteEntry={handleDeleteBonusEntry} />
+        <div hidden={activeTab !== 'bonus'}>
+          <BonusEntriesTab workers={workers} entries={bonusEntries} month={month} year={year} onAddBulkEntries={handleAddBulkBonusEntries} onDeleteEntry={handleDeleteBonusEntry} />
         </div>
-        <div style={{ display: activeTab === 'payslips' ? undefined : 'none' }}>
+        <div hidden={activeTab !== 'payslips'}>
           <PayslipsTab
             payslips={payslips}
             otEntries={otEntries}
@@ -233,6 +205,6 @@ export default function SalaryClient({
           />
         </div>
       </div>
-    </>
+    </div>
   )
 }

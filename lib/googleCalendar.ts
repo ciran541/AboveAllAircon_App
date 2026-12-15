@@ -3,14 +3,6 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-type Customer = {
-  name: string;
-  phone: string | null;
-  address: string | null;
-  /** BTO | Resale | Condo | Landed | Commercial — see customers.unit_type. */
-  unit_type?: string | null;
-};
-
 export type CalendarEventType = "site_visit" | "job" | "second_visit";
 
 type UpsertParams = {
@@ -19,7 +11,11 @@ type UpsertParams = {
     id: string;
     service_type: string;
     notes: string | null;
-    customers?: Customer | null;
+    customer_name?: string | null;
+    customer_phone?: string | null;
+    customer_address?: string | null;
+    /** BTO | Resale | Condo | Landed | Commercial — see jobs.customer_unit_type. */
+    customer_unit_type?: string | null;
   };
   date: string;              // YYYY-MM-DD
   time: string | null;       // HH:MM or null
@@ -214,16 +210,16 @@ function buildEventPayload(params: UpsertParams): CalendarEventPayload {
   const config = EVENT_CONFIG[params.type];
   const { start, end } = buildStartEnd(params.date, params.time);
 
-  const customerName = params.job.customers?.name || "Customer";
-  const customerPhone = params.job.customers?.phone || "N/A";
-  const customerAddress = params.job.customers?.address || "N/A";
+  const customerName = params.job.customer_name || "Customer";
+  const customerPhone = params.job.customer_phone || "N/A";
+  const customerAddress = params.job.customer_address || "N/A";
   const jobNotes = params.job.notes?.trim() || "No notes";
   // Unit type rides in the title tag rather than only the description: it's how
   // manpower gets allocated to a slot, and mobile Calendar truncates the title
   // long before the address ends, so anything after it wouldn't be readable
   // from the agenda view. Omitted entirely when unset, so the tag never reads
   // as a real answer when nobody has recorded one.
-  const unitType = params.job.customers?.unit_type?.trim() || null;
+  const unitType = params.job.customer_unit_type?.trim() || null;
   const prefix = `[${unitType ? `${config.label} · ${unitType}` : config.label}]`;
 
   return {

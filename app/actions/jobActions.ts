@@ -45,8 +45,8 @@ export async function retrySync(jobId: string, integration: "calendar" | "sheets
  * Creates a new job or updates an existing one (used by JobModal).
  * Delegates entirely to JobService.
  */
-export async function saveJob(dataToSave: any, newCustomerData?: any) {
-  return JobService.saveJob(dataToSave, newCustomerData);
+export async function saveJob(dataToSave: any) {
+  return JobService.saveJob(dataToSave);
 }
 
 /**
@@ -81,4 +81,35 @@ export async function resolveCalendarRemoval(
   resolution: "restore" | "keep_off"
 ) {
   return JobService.resolveCalendarRemoval(jobId, eventType, resolution);
+}
+
+/**
+ * Marks open jobs as lost with one reason (bulk clean-up of stale jobs).
+ * Returns snapshots the caller can hand to restoreJobs for Undo.
+ */
+export async function closeJobsAsLost(jobIds: string[], reason: string) {
+  return JobService.closeJobsAsLost(jobIds, reason);
+}
+
+/** Undo for closeJobsAsLost. Only the fields closing changed can be written. */
+export async function restoreJobs(snapshots: JobService.JobSnapshot[]) {
+  return JobService.restoreJobs(snapshots);
+}
+
+/**
+ * Notes on the job's history that a WhatsApp message was opened for sending.
+ * (We can't see whether it was actually sent: WhatsApp takes over from there.)
+ */
+export async function logJobMessage(jobId: string, templateLabel: string) {
+  const { getApiAuthUser } = await import("@/lib/auth");
+  if (!(await getApiAuthUser())) return { success: false };
+  const { createClient } = await import("@/lib/supabase/server");
+  const supabase = await createClient();
+  JobService.recordJobActivity(
+    jobId,
+    "updated",
+    [{ field: "whatsapp_sent", from: null, to: templateLabel.slice(0, 80) }],
+    supabase
+  );
+  return { success: true };
 }

@@ -5,7 +5,7 @@
  */
 export default function JobDetailLoading() {
   return (
-    <div style={{ padding: "24px 40px", background: "#f8fafc", minHeight: "100vh" }}>
+    <div style={{ padding: "24px 40px", background: "#faf8f5", minHeight: "100vh" }}>
       {/* Back link */}
       <div style={{ marginBottom: 24 }}>
         <div className="skel skel-text" style={{ width: 130, height: 16 }} />
@@ -39,7 +39,7 @@ export default function JobDetailLoading() {
               </div>
             ))}
           </div>
-          <div style={{ marginTop: 28, paddingTop: 20, borderTop: "1px solid #f1f5f9" }}>
+          <div style={{ marginTop: 28, paddingTop: 20, borderTop: "1px solid #f3f0ea" }}>
             <div className="skel" style={{ width: 200, height: 44, borderRadius: 10 }} />
           </div>
         </div>
@@ -88,14 +88,14 @@ export default function JobDetailLoading() {
           <div className="skel-info-card">
             <div className="skel skel-text" style={{ width: 100 }} />
             <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-              <div style={{ borderLeft: "3px solid #e2e8f0", paddingLeft: 12 }}>
+              <div style={{ borderLeft: "3px solid #e8e2d8", paddingLeft: 12 }}>
                 <div className="skel skel-text-sm" style={{ width: 70, marginBottom: 8 }} />
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                   <div className="skel skel-text" style={{ width: "80%" }} />
                   <div className="skel skel-text" style={{ width: "60%" }} />
                 </div>
               </div>
-              <div style={{ borderLeft: "3px solid #e2e8f0", paddingLeft: 12 }}>
+              <div style={{ borderLeft: "3px solid #e8e2d8", paddingLeft: 12 }}>
                 <div className="skel skel-text-sm" style={{ width: 90, marginBottom: 8 }} />
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                   <div className="skel skel-text" style={{ width: "80%" }} />
@@ -106,19 +106,19 @@ export default function JobDetailLoading() {
           </div>
 
           {/* Payment Card */}
-          <div className="skel-info-card" style={{ background: "#f8fafc" }}>
+          <div className="skel-info-card" style={{ background: "#faf8f5" }}>
             <div className="skel skel-text" style={{ width: 120 }} />
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <div className="skel skel-text" style={{ width: 90 }} />
                 <div className="skel skel-text-xl" style={{ width: 80 }} />
               </div>
-              <div style={{ height: 1, background: "#e2e8f0" }} />
+              <div style={{ height: 1, background: "#e8e2d8" }} />
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <div className="skel skel-text" style={{ width: 110 }} />
                 <div className="skel skel-text" style={{ width: 60 }} />
               </div>
-              <div style={{ height: 1, background: "#e2e8f0" }} />
+              <div style={{ height: 1, background: "#e8e2d8" }} />
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <div className="skel skel-text" style={{ width: 100 }} />
                 <div className="skel skel-text" style={{ width: 60 }} />

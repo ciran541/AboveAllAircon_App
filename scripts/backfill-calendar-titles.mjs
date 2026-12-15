@@ -172,7 +172,7 @@ async function main() {
     .select(
       "id, notes, visit_date, job_date, second_visit_date, " +
         "visit_event_id, job_event_id, second_visit_event_id, " +
-        "customers(name, phone, address, unit_type)"
+        "customer_name, customer_phone, customer_address, customer_unit_type"
     )
     .or("visit_event_id.not.is.null,job_event_id.not.is.null,second_visit_event_id.not.is.null");
 
@@ -197,7 +197,12 @@ async function main() {
   const skipped = { noUnitType: 0, past: 0, handDeleted: 0 };
 
   for (const job of jobs ?? []) {
-    const customer = Array.isArray(job.customers) ? job.customers[0] : job.customers;
+    const customer = {
+      name: job.customer_name,
+      phone: job.customer_phone,
+      address: job.customer_address,
+      unit_type: job.customer_unit_type,
+    };
     for (const slot of SLOTS) {
       const eventId = job[slot.idCol];
       const date = job[slot.dateCol];

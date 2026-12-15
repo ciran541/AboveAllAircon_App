@@ -1,13 +1,14 @@
 import { createClient } from "@/lib/supabase/server";
-import { redirect } from "next/navigation";
+import { getAuthUser } from "@/lib/auth";
 import InventoryClient from "./InventoryClient";
 
 export const dynamic = "force-dynamic";
 
 export default async function InventoryPage() {
   const supabase = await createClient();
-  
-  const userPromise = supabase.auth.getUser();
+
+  // Redirects to /login itself; shared with the layout's check.
+  const userPromise = getAuthUser();
   const itemsPromise = supabase
     .from("inventory_items")
     .select("*")
@@ -18,20 +19,16 @@ export default async function InventoryPage() {
     .select(`
       *,
       inventory_items(name, unit),
-      jobs(customers(name))
+      jobs(customer_name)
     `)
     .order("created_at", { ascending: false })
     .limit(20);
 
-  const [userRes, itemsRes, logsRes] = await Promise.all([
+  const [, itemsRes, logsRes] = await Promise.all([
     userPromise,
     itemsPromise,
     logsPromise
   ]);
-
-  if (!userRes.data.user) {
-    redirect("/login");
-  }
 
   const initialItems = itemsRes.data || [];
   const initialLogs = logsRes.data || [];

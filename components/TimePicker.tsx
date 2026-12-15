@@ -78,7 +78,7 @@ function ScrollColumn<T extends string | number>({
         style={{
           fontSize: 9,
           fontWeight: 800,
-          color: "#94a3b8",
+          color: "#9c9488",
           textTransform: "uppercase",
           letterSpacing: "0.8px",
           marginBottom: 4,
@@ -96,7 +96,7 @@ function ScrollColumn<T extends string | number>({
           position: "relative",
           width: "100%",
           borderRadius: 10,
-          background: "#f8fafc",
+          background: "#faf8f5",
         }}
       >
         {/* top padding for centering */}
@@ -114,7 +114,7 @@ function ScrollColumn<T extends string | number>({
                 justifyContent: "center",
                 fontSize: isActive ? 18 : 14,
                 fontWeight: isActive ? 800 : 500,
-                color: isActive ? "#0f172a" : "#94a3b8",
+                color: isActive ? "#1f1b16" : "#9c9488",
                 cursor: "pointer",
                 scrollSnapAlign: "center",
                 transition: "all 0.15s ease",
@@ -200,7 +200,7 @@ function TimePickerDropdown({
         zIndex: 9999,
         background: "#fff",
         borderRadius: 14,
-        border: "1px solid #e2e8f0",
+        border: "1px solid #e8e2d8",
         boxShadow: "0 20px 40px -8px rgba(0,0,0,0.15), 0 8px 16px -4px rgba(0,0,0,0.08)",
         padding: "14px 10px",
         animation: "tpFadeIn 0.15s ease",
@@ -217,7 +217,7 @@ function TimePickerDropdown({
         />
 
         {/* Separator */}
-        <div style={{ display: "flex", alignItems: "center", paddingTop: 16, fontSize: 20, fontWeight: 800, color: "#cbd5e1" }}>:</div>
+        <div style={{ display: "flex", alignItems: "center", paddingTop: 16, fontSize: 20, fontWeight: 800, color: "#d9d1c4" }}>:</div>
 
         <ScrollColumn
           items={MINUTES}
@@ -228,11 +228,11 @@ function TimePickerDropdown({
         />
 
         {/* Separator line */}
-        <div style={{ width: 1, background: "#e2e8f0", margin: "20px 2px 0", alignSelf: "stretch" }} />
+        <div style={{ width: 1, background: "#e8e2d8", margin: "20px 2px 0", alignSelf: "stretch" }} />
 
         {/* AM/PM Toggle */}
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", paddingTop: 16, gap: 4, minWidth: 46 }}>
-          <div style={{ fontSize: 9, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.8px", marginBottom: 4 }}>
+          <div style={{ fontSize: 9, fontWeight: 800, color: "#9c9488", textTransform: "uppercase", letterSpacing: "0.8px", marginBottom: 4 }}>
             &nbsp;
           </div>
           {PERIODS.map((p) => (
@@ -251,8 +251,8 @@ function TimePickerDropdown({
                 transition: "all 0.15s ease",
                 background: period === p
                   ? (p === "AM" ? "linear-gradient(135deg, #3b82f6, #2563eb)" : "linear-gradient(135deg, #7c3aed, #6d28d9)")
-                  : "#f1f5f9",
-                color: period === p ? "#fff" : "#64748b",
+                  : "#f3f0ea",
+                color: period === p ? "#fff" : "#776f65",
                 boxShadow: period === p ? "0 2px 8px rgba(0,0,0,0.12)" : "none",
               }}
             >
@@ -263,7 +263,7 @@ function TimePickerDropdown({
       </div>
 
       {/* Quick-select presets */}
-      <div style={{ display: "flex", gap: 4, marginTop: 10, paddingTop: 10, borderTop: "1px solid #f1f5f9", flexWrap: "wrap", justifyContent: "center" }}>
+      <div style={{ display: "flex", gap: 4, marginTop: 10, paddingTop: 10, borderTop: "1px solid #f3f0ea", flexWrap: "wrap", justifyContent: "center" }}>
         {[
           { label: "9 AM", h: 9, m: 0, p: "AM" as const },
           { label: "10 AM", h: 10, m: 0, p: "AM" as const },
@@ -285,8 +285,8 @@ function TimePickerDropdown({
                 fontSize: 10,
                 fontWeight: 700,
                 cursor: "pointer",
-                background: isActive ? "#0f172a" : "#f1f5f9",
-                color: isActive ? "#fff" : "#64748b",
+                background: isActive ? "#1f1b16" : "#f3f0ea",
+                color: isActive ? "#fff" : "#776f65",
                 transition: "all 0.15s ease",
               }}
             >
@@ -306,7 +306,7 @@ function TimePickerDropdown({
           padding: "9px",
           borderRadius: 8,
           border: "none",
-          background: "linear-gradient(135deg, #0f172a, #1e293b)",
+          background: "linear-gradient(135deg, #1f1b16, #2a251f)",
           color: "#fff",
           fontSize: 12,
           fontWeight: 700,
@@ -388,7 +388,7 @@ export default function TimePicker({
         style={{
           width: "100%",
           padding: "10px 13px",
-          border: open ? "2px solid #3b82f6" : "1.5px solid #e2e8f0",
+          border: open ? "2px solid #3b82f6" : "1.5px solid #e8e2d8",
           borderRadius: 8,
           background: "#fff",
           cursor: "pointer",
@@ -398,14 +398,14 @@ export default function TimePicker({
           gap: 6,
           fontSize: 14,
           fontWeight: value ? 600 : 400,
-          color: value ? "#0f172a" : "#94a3b8",
+          color: value ? "#1f1b16" : "#9c9488",
           transition: "border-color 0.2s, box-shadow 0.2s",
           boxShadow: open ? "0 0 0 3px rgba(59,130,246,0.1)" : "none",
           fontFamily: "inherit",
         }}
       >
         <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, overflow: "hidden" }}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={open ? "#3b82f6" : "#94a3b8"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={open ? "#3b82f6" : "#9c9488"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
             <circle cx="12" cy="12" r="10" />
             <polyline points="12 6 12 12 16 14" />
           </svg>
@@ -415,7 +415,7 @@ export default function TimePicker({
         </span>
         <svg
           width="12" height="12" viewBox="0 0 24 24" fill="none"
-          stroke={open ? "#3b82f6" : "#94a3b8"}
+          stroke={open ? "#3b82f6" : "#9c9488"}
           strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
           style={{ transition: "transform 0.2s", transform: open ? "rotate(180deg)" : "none", flexShrink: 0 }}
         >

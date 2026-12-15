@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import InvoicePDF, { InvoiceData } from './InvoicePDF';
 import { saveJob } from '@/app/actions/jobActions';
 import { useRouter } from 'next/navigation';
+import { DEPOSIT_TERMS, INSTALLATION_TERMS, suggestedDeposit } from '@/lib/quoteTerms';
 
 const PDFViewer = dynamic(
   () => import('@react-pdf/renderer').then(mod => mod.PDFViewer),
@@ -20,6 +21,8 @@ interface InvoicePreviewModalProps {
   job: any;
   onClose: () => void;
   documentType?: 'invoice' | 'quotation' | 'receipt';
+  /** Deposit asked for on the job's online quote, when there is one. */
+  quoteDeposit?: number | null;
   onUpdateJob?: (updates: any) => void;
 }
 
@@ -29,7 +32,7 @@ const arrToText = (arr: string[]) => arr.join('\n');
 // blank lines (rendered as a one-line vertical gap by the PDF).
 const textToArr = (text: string) => text.split('\n');
 
-export default function InvoicePreviewModal({ job, onClose, documentType = 'invoice', onUpdateJob }: InvoicePreviewModalProps) {
+export default function InvoicePreviewModal({ job, onClose, documentType = 'invoice', quoteDeposit = null, onUpdateJob }: InvoicePreviewModalProps) {
   const [mounted, setMounted] = useState(false);
   const router = useRouter();
 
@@ -38,7 +41,7 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
   const defaultQuoted = Number(job?.quoted_amount || 0);
   const existingDeposit = Number(job?.deposit_collected || 0);
   const existingFinalPayment = Number(job?.final_payment_collected || 0);
-  const defaultDeposit = (isQuotation && existingDeposit === 0) ? defaultQuoted * 0.4 : existingDeposit;
+  const defaultDeposit = (isQuotation && existingDeposit === 0) ? (quoteDeposit ?? suggestedDeposit(defaultQuoted)) : existingDeposit;
   // For receipt: balance = 0 (fully paid). For invoice: compute remaining.
   const defaultBalance = isReceipt
     ? 0
@@ -55,9 +58,9 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
     })(),
     dateStr: job?.created_at ? new Date(job.created_at).toLocaleDateString('en-GB') : '',
     attnBy: job?.engineer_name || job?.assigned_staff?.full_name || job?.assigned_staff?.name || 'Jackie',
-    customerName: job?.customers?.name || '',
-    customerAddress: job?.customers?.address || '-',
-    customerPhone: job?.customers?.phone || '-',
+    customerName: job?.customer_name || '',
+    customerAddress: job?.customer_address || '-',
+    customerPhone: job?.customer_phone || '-',
 
     units: job?.quotation_breakdown
       ? textToArr(job.quotation_breakdown)
@@ -91,23 +94,15 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
     balance: defaultBalance,
     jobDateStr: job?.job_date ? new Date(job.job_date).toLocaleDateString('en-GB') : 'TBD',
     isQuotation,
+    cvRedeemed: Boolean(job?.cv_redeemed),
     cvAmount: Number(job?.cv_amount || 300),
     paymentCompany: 'Above All Aircon',
     hideMaterialsHeading: false,
     hideWarranty: false,
     fullyPaid: isReceipt,
     finalPaymentCollected: existingFinalPayment,
-    disclaimerText: `All aircon installation works are carried out in accordance to MOM & BCA safety rules & regulations.
-
-Aircon installation involves hacking and drilling of walls and tiles.
-Owners are responsible to protect their tiles, vinyl flooring, wall papers, limewash painting, doors and furnitures.
-Highly recommend for aircon works to be completed before installation of any surface design works.
-
-If Aircon installation cannot be proceeded on booked installation date due to unfinished existing renovation works, tiling, electrical wiring etc…
-$160 will be charged for each rescheduled trip.
-
-Please observe if there are any water seepage for HDB installation without aircon ledge as we are unable to test for water seepage from exterior HDB holes. Above All Aircon are not liable for water seeping as it is the owner's responsibility to observe and update us if there's water coming in after rain.`,
-    depositTermsText: `A deposit is required to secure the aircon package at the quoted price. This price is valid for 30 days from an official payment details (quotation / invoice) issued date. Any changes, upgrades, or revisions made after 30 days will be subject to the latest rates and a revised deposit amount.`,
+    disclaimerText: INSTALLATION_TERMS,
+    depositTermsText: DEPOSIT_TERMS,
     balancePaymentTermsText: `In the event the Client fails to remit payment within seven (7) calendar days of the invoice date, Above All Aircon Pte Ltd reserves the right to exercise any or all of the following remedies:
 
 • Suspension of Services: Above All Aircon may immediately pause all active project workflows, production, and deliveries without liability for any resulting delays. Services will resume only upon receipt of the outstanding balance in cleared funds.
@@ -167,73 +162,67 @@ Please observe if there are any water seepage for HDB installation without airco
     setData(prev => ({ ...prev, balancePaymentTermsText: e.target.value }));
   };
 
-  // ── Instant Sync (Local) ──
-  // Push changes back to parent state immediately as user types
-  useEffect(() => {
-    if (!mounted || !onUpdateJob) return;
-    onUpdateJob({
-      quoted_amount: data.quotedAmount,
-      deposit_collected: data.depositCollected,
-      cv_redeemed: data.cvRedeemed,
-      cv_amount: data.cvAmount,
-      quotation_breakdown: arrToText(data.units),
-      quotation_materials: arrToText(data.materials),
-      quotation_warranty: arrToText(data.warranty),
-      engineer_name: data.attnBy,
-    });
-  }, [data.quotedAmount, data.depositCollected, data.cvRedeemed, data.cvAmount, data.units, data.materials, data.warranty, data.attnBy, mounted]);
+  // ── Saving ────────────────────────────────────────────────────────────────
+  // Only what someone changed here is written back. This used to save 1.5s
+  // after opening, untouched: a quotation recorded its *suggested* deposit as
+  // money already collected, and jobs without a quote got the sample text.
+  const toSave = {
+    quoted_amount: data.quotedAmount,
+    // On a quotation this box is the deposit being asked for, not received.
+    ...(isQuotation ? {} : { deposit_collected: data.depositCollected }),
+    cv_redeemed: Boolean(data.cvRedeemed),
+    ...(data.cvRedeemed ? { cv_amount: data.cvAmount } : {}),
+    quotation_breakdown: arrToText(data.units),
+    quotation_materials: arrToText(data.materials),
+    quotation_warranty: arrToText(data.warranty),
+    engineer_name: data.attnBy,
+  };
+  const key = JSON.stringify(toSave);
+  const [openedWith] = useState(key);
+  const lastSaved = useRef(key);
+  const touched = useRef(false);
 
-  // ── Background Auto-Save (DB) ──
-  // Throttled DB persistence (1.5s delay)
   useEffect(() => {
-    if (!mounted) return;
+    if (key !== openedWith) touched.current = true;
+    if (!touched.current) return;
+    const updates = JSON.parse(key);
+    onUpdateJob?.(updates);
+    if (key === lastSaved.current) return;
     const timer = setTimeout(() => {
-      saveJob({
-        id: job.id,
-        quoted_amount: data.quotedAmount,
-        deposit_collected: data.depositCollected,
-        cv_redeemed: data.cvRedeemed,
-        cv_amount: data.cvAmount,
-        quotation_breakdown: arrToText(data.units),
-        quotation_materials: arrToText(data.materials),
-        quotation_warranty: arrToText(data.warranty),
-        engineer_name: data.attnBy,
-      }).catch(err => console.error("Auto-save error:", err));
+      lastSaved.current = key;
+      saveJob({ id: job.id, ...updates }).catch(err => console.error("Auto-save error:", err));
     }, 1500);
     return () => clearTimeout(timer);
-  }, [data.quotedAmount, data.depositCollected, data.cvRedeemed, data.cvAmount, data.units, data.materials, data.warranty, data.attnBy, job.id, mounted]);
+    // onUpdateJob is a new function every render; only the contents matter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, openedWith, job.id]);
 
   const handleClose = () => {
-    // Final flush on close to ensure latest stats are captured without debounce delay
-    saveJob({
-      id: job.id,
-      quoted_amount: data.quotedAmount,
-      deposit_collected: data.depositCollected,
-      cv_redeemed: data.cvRedeemed,
-      cv_amount: data.cvAmount,
-      quotation_breakdown: arrToText(data.units),
-      quotation_materials: arrToText(data.materials),
-      quotation_warranty: arrToText(data.warranty),
-      engineer_name: data.attnBy,
-    }).then(() => router.refresh());
+    // Don't lose the last second of typing.
+    if (key !== lastSaved.current) {
+      lastSaved.current = key;
+      saveJob({ id: job.id, ...JSON.parse(key) }).then(() => router.refresh());
+    } else if (touched.current) {
+      router.refresh();
+    }
     onClose();
   };
 
   if (!mounted) return null;
 
   const inputStyle: React.CSSProperties = {
-    width: '100%', padding: 8, border: '1px solid #cbd5e1',
+    width: '100%', padding: 8, border: '1px solid #d9d1c4',
     borderRadius: 6, fontSize: 13, boxSizing: 'border-box',
   };
   const labelStyle: React.CSSProperties = {
     display: 'block', fontSize: 12, fontWeight: 600,
-    color: '#475569', marginBottom: 4,
+    color: '#57504a', marginBottom: 4,
   };
   const sectionHeadStyle: React.CSSProperties = {
-    fontSize: 13, fontWeight: 800, color: '#64748b',
+    fontSize: 13, fontWeight: 800, color: '#776f65',
     textTransform: 'uppercase', marginBottom: 0,
   };
-  const divider = <hr style={{ border: 0, height: 1, background: '#e2e8f0', margin: '8px 0' }} />;
+  const divider = <hr style={{ border: 0, height: 1, background: '#e8e2d8', margin: '8px 0' }} />;
 
   return (
     <div style={{
@@ -249,17 +238,17 @@ Please observe if there are any water seepage for HDB installation without airco
 
         {/* Header */}
         <div style={{
-          padding: '16px 24px', borderBottom: '1px solid #e2e8f0',
+          padding: '16px 24px', borderBottom: '1px solid #e8e2d8',
           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-          background: '#f8fafc',
+          background: '#faf8f5',
         }}>
-          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#0f172a' }}>
+          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#1f1b16' }}>
             📄 Preview & Edit {isReceipt ? 'Receipt (Fully Paid)' : isQuotation ? 'Quotation' : 'Invoice'}
           </h2>
           <div style={{ display: 'flex', gap: 12 }}>
             <button onClick={handleClose} style={{
-              padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1',
-              background: '#fff', fontWeight: 600, cursor: 'pointer', color: '#475569',
+              padding: '8px 16px', borderRadius: 8, border: '1px solid #d9d1c4',
+              background: '#fff', fontWeight: 600, cursor: 'pointer', color: '#57504a',
             }}>Close</button>
             <PDFDownloadLink document={<InvoicePDF data={data} />} fileName={`${isReceipt ? 'Receipt' : isQuotation ? 'Quotation' : 'Invoice'}_${data.invoiceNo}.pdf`}>
               {({ loading }) => (
@@ -280,7 +269,7 @@ Please observe if there are any water seepage for HDB installation without airco
 
           {/* ── Left: Editor ── */}
           <div style={{
-            width: '40%', borderRight: '1px solid #e2e8f0',
+            width: '40%', borderRight: '1px solid #e8e2d8',
             overflowY: 'auto', padding: 24, background: '#fff',
           }}>
             <h3 style={sectionHeadStyle}>Invoice Details</h3>
@@ -359,7 +348,7 @@ Please observe if there are any water seepage for HDB installation without airco
               <h3 style={sectionHeadStyle}>Job Description</h3>
 
               <div>
-                <label style={labelStyle}>Unit Lines <span style={{ fontWeight: 400, color: '#94a3b8' }}>(one per line, shown bold)</span></label>
+                <label style={labelStyle}>Unit Lines <span style={{ fontWeight: 400, color: '#9c9488' }}>(one per line, shown bold)</span></label>
                 <textarea value={unitsText} onChange={handleUnitsChange} rows={6} style={inputStyle} />
               </div>
 
@@ -381,7 +370,7 @@ Please observe if there are any water seepage for HDB installation without airco
               </div>
 
               <div>
-                <label style={labelStyle}>Materials <span style={{ fontWeight: 400, color: '#94a3b8' }}>(one per line → bullet points)</span></label>
+                <label style={labelStyle}>Materials <span style={{ fontWeight: 400, color: '#9c9488' }}>(one per line → bullet points)</span></label>
                 <textarea value={materialsText} onChange={handleMaterialsChange} rows={5} style={inputStyle} />
               </div>
 
@@ -400,7 +389,7 @@ Please observe if there are any water seepage for HDB installation without airco
               </div>
 
               <div>
-                <label style={labelStyle}>Warranty <span style={{ fontWeight: 400, color: '#94a3b8' }}>(one per line → bullet points)</span></label>
+                <label style={labelStyle}>Warranty <span style={{ fontWeight: 400, color: '#9c9488' }}>(one per line → bullet points)</span></label>
                 <textarea value={warrantyText} onChange={handleWarrantyChange} rows={4} style={inputStyle} />
               </div>
 
@@ -408,7 +397,7 @@ Please observe if there are any water seepage for HDB installation without airco
               <h3 style={sectionHeadStyle}>Terms &amp; Conditions</h3>
 
               <div style={{ marginTop: 8 }}>
-                <label style={{ ...labelStyle, color: '#1d4ed8' }}>📋 Deposit &amp; Validity <span style={{ fontWeight: 400, color: '#94a3b8' }}>(left column)</span></label>
+                <label style={{ ...labelStyle, color: '#1d4ed8' }}>📋 Deposit &amp; Validity <span style={{ fontWeight: 400, color: '#9c9488' }}>(left column)</span></label>
                 <textarea
                   value={data.depositTermsText || ''}
                   onChange={handleDepositTermsChange}
@@ -418,7 +407,7 @@ Please observe if there are any water seepage for HDB installation without airco
               </div>
 
               <div style={{ marginTop: 10 }}>
-                <label style={{ ...labelStyle, color: '#0369a1' }}>🔧 Installation Notice <span style={{ fontWeight: 400, color: '#94a3b8' }}>(right column)</span></label>
+                <label style={{ ...labelStyle, color: '#0369a1' }}>🔧 Installation Notice <span style={{ fontWeight: 400, color: '#9c9488' }}>(right column)</span></label>
                 <textarea
                   value={data.disclaimerText || ''}
                   onChange={handleDisclaimerChange}
@@ -429,7 +418,7 @@ Please observe if there are any water seepage for HDB installation without airco
 
               {!isQuotation && !isReceipt && (
                 <div style={{ marginTop: 10, background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 8, padding: 10 }}>
-                  <label style={{ ...labelStyle, color: '#b45309' }}>⚠️ Balance Payment Terms <span style={{ fontWeight: 400, color: '#94a3b8' }}>(shown on invoice only)</span></label>
+                  <label style={{ ...labelStyle, color: '#b45309' }}>⚠️ Balance Payment Terms <span style={{ fontWeight: 400, color: '#9c9488' }}>(shown on invoice only)</span></label>
                   <textarea
                     value={data.balancePaymentTermsText || ''}
                     onChange={handleBalancePaymentTermsChange}
@@ -473,7 +462,7 @@ Please observe if there are any water seepage for HDB installation without airco
           </div>
 
           {/* ── Right: PDF Viewer ── */}
-          <div style={{ width: '60%', background: '#cbd5e1', display: 'flex', flexDirection: 'column' }}>
+          <div style={{ width: '60%', background: '#d9d1c4', display: 'flex', flexDirection: 'column' }}>
             <PDFViewer width="100%" height="100%" style={{ border: 'none' }}>
               <InvoicePDF data={data} />
             </PDFViewer>

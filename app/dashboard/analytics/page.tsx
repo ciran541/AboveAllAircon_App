@@ -47,7 +47,7 @@ export default async function AnalyticsPage() {
     // Pending payment jobs with customer name
     supabase
       .from('jobs')
-      .select('id, service_type, quoted_amount, final_payment_collected, deposit_collected, created_at, customers(name)')
+      .select('id, service_type, quoted_amount, final_payment_collected, deposit_collected, created_at, customer_name')
       .eq('status', 'open')
       .eq('payment_status', 'Pending')
       .order('created_at', { ascending: true })
@@ -58,7 +58,7 @@ export default async function AnalyticsPage() {
     // any past month.
     supabase
       .from('jobs')
-      .select('id, created_at, stage, source, customers(name, phone)')
+      .select('id, created_at, stage, source, customer_name, customer_phone')
       .eq('source', 'Meta')
       .order('created_at', { ascending: false })
       .limit(2000),

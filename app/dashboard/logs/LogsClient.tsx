@@ -137,13 +137,13 @@ export default function LogsClient({
   };
 
   return (
-    <div style={{ padding: 24, maxWidth: 1200, margin: "0 auto", color: "#0f172a" }}>
+    <div style={{ padding: 24, maxWidth: 1200, margin: "0 auto", color: "#1f1b16" }}>
       {/* ── Header ── */}
       <div style={{ marginBottom: 20 }}>
         <h1 style={{ fontSize: 28, fontWeight: 700, letterSpacing: "-0.02em", margin: "0 0 8px 0" }}>
           Calendar Sync Health
         </h1>
-        <p style={{ color: "#64748b", margin: 0, fontSize: 15 }}>
+        <p style={{ color: "#776f65", margin: 0, fontSize: 15 }}>
           Checked {checked} scheduled visit{checked === 1 ? "" : "s"} against Google Calendar just now.
         </p>
       </div>
@@ -210,10 +210,10 @@ export default function LogsClient({
       {/* ── Conflicts: deliberately NOT auto-fixed, a human has to choose ── */}
       {conflicts.length > 0 && (
         <div style={{ marginBottom: 20 }}>
-          <h2 style={{ fontSize: 14, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em", color: "#0f172a", marginBottom: 4 }}>
+          <h2 style={{ fontSize: 14, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em", color: "#1f1b16", marginBottom: 4 }}>
             Scheduling conflicts
           </h2>
-          <p style={{ fontSize: 12.5, color: "#64748b", margin: "0 0 12px 0" }}>
+          <p style={{ fontSize: 12.5, color: "#776f65", margin: "0 0 12px 0" }}>
             Someone changed the time in Google Calendar. These aren't corrected automatically — a reschedule made
             there is usually deliberate, so pick which one is right.
           </p>
@@ -228,11 +228,11 @@ export default function LogsClient({
                       <Link href={`/dashboard/jobs/${issue.jobId}`} style={{ fontSize: 14, fontWeight: 700, color: "#2563eb", textDecoration: "none" }}>
                         {issue.customerName ?? issue.jobId.slice(0, 8)}
                       </Link>
-                      <span style={{ fontSize: 12, color: "#64748b" }}> · {TYPE_LABELS[issue.eventType] ?? issue.eventType}</span>
-                      <div style={{ fontSize: 12.5, color: "#475569", marginTop: 6 }}>
+                      <span style={{ fontSize: 12, color: "#776f65" }}> · {TYPE_LABELS[issue.eventType] ?? issue.eventType}</span>
+                      <div style={{ fontSize: 12.5, color: "#57504a", marginTop: 6 }}>
                         App says <strong>{fmt(issue.expectedStart)}</strong>
                       </div>
-                      <div style={{ fontSize: 12.5, color: "#475569" }}>
+                      <div style={{ fontSize: 12.5, color: "#57504a" }}>
                         Calendar says <strong>{fmt(issue.actualStart)}</strong>
                       </div>
                     </div>
@@ -241,7 +241,7 @@ export default function LogsClient({
                         type="button"
                         disabled={busy}
                         onClick={() => handleResolve(issue, "accept_calendar")}
-                        style={{ padding: "8px 14px", borderRadius: 8, border: "none", background: "#0f172a", color: "#fff", fontSize: 12.5, fontWeight: 700, cursor: busy ? "default" : "pointer", whiteSpace: "nowrap" }}
+                        style={{ padding: "8px 14px", borderRadius: 8, border: "none", background: "#1f1b16", color: "#fff", fontSize: 12.5, fontWeight: 700, cursor: busy ? "default" : "pointer", whiteSpace: "nowrap" }}
                       >
                         {busy ? "Working…" : "Use Calendar's time"}
                       </button>
@@ -249,7 +249,7 @@ export default function LogsClient({
                         type="button"
                         disabled={busy}
                         onClick={() => handleResolve(issue, "keep_app")}
-                        style={{ padding: "8px 14px", borderRadius: 8, border: "1px solid #e2e8f0", background: "#fff", color: "#475569", fontSize: 12.5, fontWeight: 700, cursor: busy ? "default" : "pointer", whiteSpace: "nowrap" }}
+                        style={{ padding: "8px 14px", borderRadius: 8, border: "1px solid #e8e2d8", background: "#fff", color: "#57504a", fontSize: 12.5, fontWeight: 700, cursor: busy ? "default" : "pointer", whiteSpace: "nowrap" }}
                       >
                         Keep app's time
                       </button>
@@ -265,7 +265,7 @@ export default function LogsClient({
       {/* ── Syncs still failing after retries ── */}
       {failedSyncs.length > 0 && (
         <div style={{ marginBottom: 20 }}>
-          <h2 style={{ fontSize: 14, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em", color: "#0f172a", marginBottom: 12 }}>
+          <h2 style={{ fontSize: 14, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em", color: "#1f1b16", marginBottom: 12 }}>
             Failing syncs
           </h2>
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -278,7 +278,7 @@ export default function LogsClient({
                     <Link href={`/dashboard/jobs/${sync.jobId}`} style={{ fontSize: 14, fontWeight: 700, color: "#2563eb", textDecoration: "none" }}>
                       {jobNames[sync.jobId] ?? sync.jobId.slice(0, 8)}
                     </Link>
-                    <span style={{ fontSize: 12, color: "#64748b" }}> · {sync.integration}</span>
+                    <span style={{ fontSize: 12, color: "#776f65" }}> · {sync.integration}</span>
                     {sync.error && (
                       <div style={{ fontSize: 11, color: "#b91c1c", marginTop: 4, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
                         {sync.error.length > 180 ? `${sync.error.slice(0, 180)}…` : sync.error}
@@ -301,10 +301,10 @@ export default function LogsClient({
       )}
 
       {/* ── History ── */}
-      <h2 style={{ fontSize: 14, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em", color: "#0f172a", marginBottom: 4 }}>
+      <h2 style={{ fontSize: 14, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em", color: "#1f1b16", marginBottom: 4 }}>
         History
       </h2>
-      <p style={{ fontSize: 12.5, color: "#64748b", margin: "0 0 12px 0" }}>
+      <p style={{ fontSize: 12.5, color: "#776f65", margin: "0 0 12px 0" }}>
         Every Google Calendar change this app has made ({totalCount.toLocaleString()} entries).
         {failureCount > 0 && (
           <span style={{ color: "#b91c1c", fontWeight: 600 }}>
@@ -320,12 +320,12 @@ export default function LogsClient({
           placeholder="Search event ID or error text..."
           value={localSearch}
           onChange={(e) => setLocalSearch(e.target.value)}
-          style={{ flex: 1, minWidth: 220, maxWidth: 340, padding: "9px 13px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 14, outline: "none" }}
+          style={{ flex: 1, minWidth: 220, maxWidth: 340, padding: "9px 13px", borderRadius: 8, border: "1px solid #d9d1c4", fontSize: 14, outline: "none" }}
         />
         <select
           value={filters.operation}
           onChange={(e) => push({ operation: e.target.value, page: 1 })}
-          style={{ padding: "9px 13px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 14, background: "#fff", cursor: "pointer" }}
+          style={{ padding: "9px 13px", borderRadius: 8, border: "1px solid #d9d1c4", fontSize: 14, background: "#fff", cursor: "pointer" }}
         >
           {OPERATIONS.map((op) => (
             <option key={op} value={op}>{op === "All" ? "All operations" : OP_STYLES[op]?.label ?? op}</option>
@@ -334,7 +334,7 @@ export default function LogsClient({
         <select
           value={filters.outcome}
           onChange={(e) => push({ outcome: e.target.value, page: 1 })}
-          style={{ padding: "9px 13px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 14, background: "#fff", cursor: "pointer" }}
+          style={{ padding: "9px 13px", borderRadius: 8, border: "1px solid #d9d1c4", fontSize: 14, background: "#fff", cursor: "pointer" }}
         >
           {OUTCOMES.map((o) => (
             <option key={o.value} value={o.value}>{o.label}</option>
@@ -343,7 +343,7 @@ export default function LogsClient({
         {(filters.operation !== "All" || filters.outcome !== "All" || filters.q) && (
           <button
             onClick={() => { setLocalSearch(""); push({ operation: "All", outcome: "All", q: "", page: 1 }); }}
-            style={{ padding: "9px 14px", borderRadius: 8, border: "1px solid #e2e8f0", background: "#fff", fontSize: 13, fontWeight: 600, color: "#64748b", cursor: "pointer" }}
+            style={{ padding: "9px 14px", borderRadius: 8, border: "1px solid #e8e2d8", background: "#fff", fontSize: 13, fontWeight: 600, color: "#776f65", cursor: "pointer" }}
           >
             Clear
           </button>
@@ -351,11 +351,11 @@ export default function LogsClient({
       </div>
 
       {/* ── Table ── */}
-      <div style={{ background: "#fff", borderRadius: 12, border: "1px solid #e2e8f0", overflow: "hidden", opacity: isPending ? 0.6 : 1, transition: "opacity 0.15s" }}>
+      <div style={{ background: "#fff", borderRadius: 12, border: "1px solid #e8e2d8", overflow: "hidden", opacity: isPending ? 0.6 : 1, transition: "opacity 0.15s" }}>
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: 14 }}>
             <thead>
-              <tr style={{ background: "#f1f5f9", color: "#475569", fontSize: 12, textTransform: "uppercase", letterSpacing: "0.05em" }}>
+              <tr style={{ background: "#f3f0ea", color: "#57504a", fontSize: 12, textTransform: "uppercase", letterSpacing: "0.05em" }}>
                 <th style={{ padding: "12px 16px", fontWeight: 600, whiteSpace: "nowrap" }}>When</th>
                 <th style={{ padding: "12px 16px", fontWeight: 600 }}>Job</th>
                 <th style={{ padding: "12px 16px", fontWeight: 600 }}>Slot</th>
@@ -366,17 +366,17 @@ export default function LogsClient({
             <tbody>
               {logs.length === 0 ? (
                 <tr>
-                  <td colSpan={5} style={{ padding: 40, textAlign: "center", color: "#94a3b8" }}>
+                  <td colSpan={5} style={{ padding: 40, textAlign: "center", color: "#9c9488" }}>
                     No log entries match these filters.
                   </td>
                 </tr>
               ) : (
                 logs.map((log) => {
-                  const op = OP_STYLES[log.operation] ?? { bg: "#f1f5f9", color: "#475569", label: log.operation };
+                  const op = OP_STYLES[log.operation] ?? { bg: "#f3f0ea", color: "#57504a", label: log.operation };
                   const isOpen = expanded === log.id;
                   return (
-                    <tr key={log.id} style={{ borderTop: "1px solid #f1f5f9", background: log.success ? "transparent" : "#fffbfb" }}>
-                      <td style={{ padding: "12px 16px", color: "#64748b", whiteSpace: "nowrap", fontSize: 13 }}>
+                    <tr key={log.id} style={{ borderTop: "1px solid #f3f0ea", background: log.success ? "transparent" : "#fffbfb" }}>
+                      <td style={{ padding: "12px 16px", color: "#776f65", whiteSpace: "nowrap", fontSize: 13 }}>
                         {new Date(log.created_at).toLocaleString("en-SG", { dateStyle: "medium", timeStyle: "short" })}
                       </td>
                       <td style={{ padding: "12px 16px" }}>
@@ -385,10 +385,10 @@ export default function LogsClient({
                             {jobNames[log.job_id] ?? log.job_id.slice(0, 8)}
                           </Link>
                         ) : (
-                          <span style={{ color: "#cbd5e1" }}>—</span>
+                          <span style={{ color: "#d9d1c4" }}>—</span>
                         )}
                       </td>
-                      <td style={{ padding: "12px 16px", color: "#475569" }}>
+                      <td style={{ padding: "12px 16px", color: "#57504a" }}>
                         {log.event_type ? TYPE_LABELS[log.event_type] ?? log.event_type : "—"}
                       </td>
                       <td style={{ padding: "12px 16px" }}>
@@ -427,21 +427,21 @@ export default function LogsClient({
       {/* ── Pagination ── */}
       {totalPages > 1 && (
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 16 }}>
-          <span style={{ fontSize: 13, color: "#64748b" }}>
+          <span style={{ fontSize: 13, color: "#776f65" }}>
             Page {filters.page} of {totalPages}
           </span>
           <div style={{ display: "flex", gap: 8 }}>
             <button
               disabled={filters.page <= 1}
               onClick={() => push({ page: filters.page - 1 })}
-              style={{ padding: "8px 16px", borderRadius: 8, border: "1px solid #e2e8f0", background: "#fff", fontSize: 13, fontWeight: 600, color: filters.page <= 1 ? "#cbd5e1" : "#475569", cursor: filters.page <= 1 ? "default" : "pointer" }}
+              style={{ padding: "8px 16px", borderRadius: 8, border: "1px solid #e8e2d8", background: "#fff", fontSize: 13, fontWeight: 600, color: filters.page <= 1 ? "#d9d1c4" : "#57504a", cursor: filters.page <= 1 ? "default" : "pointer" }}
             >
               Previous
             </button>
             <button
               disabled={filters.page >= totalPages}
               onClick={() => push({ page: filters.page + 1 })}
-              style={{ padding: "8px 16px", borderRadius: 8, border: "1px solid #e2e8f0", background: "#fff", fontSize: 13, fontWeight: 600, color: filters.page >= totalPages ? "#cbd5e1" : "#475569", cursor: filters.page >= totalPages ? "default" : "pointer" }}
+              style={{ padding: "8px 16px", borderRadius: 8, border: "1px solid #e8e2d8", background: "#fff", fontSize: 13, fontWeight: 600, color: filters.page >= totalPages ? "#d9d1c4" : "#57504a", cursor: filters.page >= totalPages ? "default" : "pointer" }}
             >
               Next
             </button>

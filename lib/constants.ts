@@ -95,3 +95,15 @@ export const SOURCE_DISPLAY: Record<string, string> = {
 /** Converts a raw DB source value to the UI display label. */
 export const getSourceDisplay = (source: string): string =>
   SOURCE_DISPLAY[source] ?? source;
+
+// ── Loss reasons ──────────────────────────────────────────────────────────────
+
+/** Why a job didn't go ahead. "Other" lets the user type their own. */
+export const LOSS_REASONS = [
+  "No reply from customer",
+  "Went with another company",
+  "Price too high",
+  "Customer cancelled",
+  "Duplicate enquiry",
+  "Other",
+] as const;

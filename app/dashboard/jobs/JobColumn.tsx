@@ -3,23 +3,13 @@
 import { Job } from "./JobsClient";
 import { getStageDisplay } from "@/lib/constants";
 import { useRouter } from "next/navigation";
+import { todayInBusinessTz } from "@/lib/appointments";
+import { Badge } from "@/components/ui/Badge";
+import { cn } from "@/components/ui/cn";
+import { STAGE_DOT, formatCompactMoney, formatMoney, isOverdue, stageDateText } from "./jobDates";
 
 // ── Icons ─────────────────────────────────────────────────────────────────────
 
-function IconMapPin() {
-  return (
-    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" />
-    </svg>
-  );
-}
-function IconBox() {
-  return (
-    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="2" y="7" width="20" height="14" rx="2" /><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" />
-    </svg>
-  );
-}
 function IconCalendar() {
   return (
     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -36,42 +26,16 @@ function IconTrash() {
   );
 }
 
-// ── Stage dot colors — one signal only ───────────────────────────────────────
-
-const STAGE_DOT: Record<string, string> = {
-  "New Enquiry":                "#94a3b8",
-  "Site Visit Scheduled":       "#8b5cf6",
-  "Quotation Sent":             "#f59e0b",
-  "Job Scheduled":              "#3b82f6",
-  "First Visit":                "#f97316",
-  "Second Visit":               "#a855f7",
-  "Job Done (Payment Pending)": "#10b981",
-  "Completed":                  "#059669",
+/** What an empty column says, in plain words. */
+const EMPTY_COPY: Record<string, string> = {
+  "Site Visit Scheduled":       "No site visits booked.",
+  "Quotation Sent":             "No quotes waiting on a reply.",
+  "Job Scheduled":              "Nothing scheduled yet.",
+  "First Visit":                "No first visits under way.",
+  "Second Visit":               "No second visits pending.",
+  "Job Done (Payment Pending)": "Nobody owes you money. Nice.",
+  "Completed":                  "Finished jobs will land here.",
 };
-
-
-// ── Stage-aware overdue ───────────────────────────────────────────────────────
-
-const TODAY = new Date().toISOString().split("T")[0];
-
-function getOverdueDate(job: Job, stageDisplay: string): string | null {
-  switch (stageDisplay) {
-    case "Site Visit Scheduled":       return job.visit_date ?? null;
-    case "Quotation Sent":             return job.expiry_date ?? null;
-    case "Job Scheduled":
-    case "First Visit":                return job.job_date ?? null;
-    case "Second Visit":               return job.second_visit_date ?? job.job_date ?? null;
-    case "Job Done (Payment Pending)": return job.job_date ?? null;
-    default:                           return null;
-  }
-}
-
-function isJobOverdue(job: Job, stageDisplay: string): boolean {
-  if (stageDisplay === "Completed") return false;
-  if (job.status && job.status !== "open") return false;
-  const d = getOverdueDate(job, stageDisplay);
-  return !!(d && d < TODAY);
-}
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
@@ -81,15 +45,26 @@ export default function JobColumn({
   onJobClick,
   onDropJob,
   onDeleteJob,
+  onDragStartJob,
+  total,
+  acceptedJobIds = [],
 }: {
   stage: string;
   jobs: Job[];
+  /** Real lane size and value from the server; the lane itself holds at most 40 cards. */
+  total?: { count: number; amount: number | null };
+  acceptedJobIds?: string[];
   onJobClick: (job: Job) => void;
   onDropJob: (jobId: string, newStage: string) => void;
   onDeleteJob: (job: Job) => void;
+  /** Lets the board start loading the full job before it is dropped. */
+  onDragStartJob?: (jobId: string) => void;
 }) {
   const router = useRouter();
-  const dot = STAGE_DOT[stage] ?? "#94a3b8";
+  const dot = STAGE_DOT[stage] ?? "#9c9488";
+  // Business timezone, not UTC: in Singapore the UTC date is yesterday until
+  // 8am, which made cards flip to "overdue" at the wrong time.
+  const today = todayInBusinessTz();
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
@@ -110,194 +85,111 @@ export default function JobColumn({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      style={{
-        flex: 1,
-        minWidth: 280,
-        maxWidth: 320,
-        background: "#f4f6f9",
-        border: "1px solid #e3e8f0",
-        borderRadius: 12,
-        display: "flex",
-        flexDirection: "column",
-        height: "100%",
-        overflow: "hidden",
-      }}
+      className="flex h-full max-w-[320px] min-w-[280px] flex-1 flex-col overflow-hidden rounded-2xl border border-line bg-surface-muted/70"
     >
       {/* ── Header ── */}
-      <div style={{
-        padding: "12px 14px 11px",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        borderBottom: "1px solid #e3e8f0",
-        background: "#f4f6f9",
-        flexShrink: 0,
-      }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{
-            width: 7, height: 7, borderRadius: "50%",
-            background: dot, flexShrink: 0,
-            boxShadow: `0 0 0 2px ${dot}26`,
-          }} />
-          <span style={{
-            fontSize: 11, fontWeight: 700,
-            color: "#4b5563",
-            textTransform: "uppercase",
-            letterSpacing: "0.55px",
-          }}>
-            {getStageDisplay(stage)}
-          </span>
+      <div className="flex shrink-0 items-center justify-between px-4 pt-3.5 pb-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="size-2 shrink-0 rounded-full" style={{ background: dot, boxShadow: `0 0 0 3px ${dot}22` }} />
+          <span className="truncate text-[13px] font-semibold text-ink">{getStageDisplay(stage)}</span>
         </div>
-        <span style={{
-          fontSize: 11.5, fontWeight: 600,
-          color: "#9ca3af",
-          minWidth: 18,
-          textAlign: "right",
-        }}>
-          {jobs.length}
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          {total?.amount ? (
+            <span className="text-xs font-medium text-ink-soft tabular-nums" title={`${formatMoney(total.amount)} quoted in this stage`}>
+              {formatCompactMoney(total.amount)}
+            </span>
+          ) : null}
+          <span className="rounded-full bg-surface px-2 py-0.5 text-xs font-medium text-ink-muted tabular-nums">{total?.count ?? jobs.length}</span>
+        </div>
       </div>
 
       {/* ── Cards ── */}
-      <div style={{
-        flex: 1,
-        minHeight: 0,
-        overflowY: "auto",
-        padding: "10px 8px",
-        display: "flex",
-        flexDirection: "column",
-        gap: 6,
-      }}>
+      <div className="scroll-quiet flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-3">
         {jobs.map((job) => {
           const stageDisplay = getStageDisplay(job.stage);
-          const overdue = isJobOverdue(job, stageDisplay);
-          const overdueDate = getOverdueDate(job, stageDisplay);
-          const name = job.customers?.name || "Unnamed";
+          // An accepted quote matters more than the date it would have expired.
+          const accepted = stageDisplay === "Quotation Sent" && acceptedJobIds.includes(job.id);
+          const when = accepted ? { text: "Accepted", tone: "good" as const } : stageDateText(job, stageDisplay, today);
+          const overdue = !accepted && isOverdue(job, stageDisplay, today);
+          const details = [
+            job.service_type,
+            job.unit_count > 0 ? `${job.unit_count} unit${job.unit_count !== 1 ? "s" : ""}` : null,
+            job.ac_brand?.trim() || null,
+          ].filter(Boolean).join(" · ");
 
           return (
             <div
               key={job.id}
               draggable
-              className="job-card-v2"
-              style={{
-                background: "#ffffff",
-                border: "1px solid #e8ecf2",
-                borderRadius: 9,
-                padding: "11px 12px",
-                cursor: "pointer",
-                display: "flex",
-                flexDirection: "column",
-                gap: 9,
-                boxShadow: "0 1px 2px rgba(0,0,0,0.04)",
-                position: "relative",
-              } as React.CSSProperties}
-              onDragStart={(e) => e.dataTransfer.setData("text/plain", job.id)}
+              tabIndex={0}
+              role="button"
+              aria-label={`Open job for ${job.customer_name || "unnamed customer"}`}
+              className={cn(
+                "job-card-v2 relative flex cursor-pointer flex-col gap-2 rounded-xl border bg-surface px-3.5 py-3 shadow-card",
+                overdue ? "border-bad/30" : "border-line"
+              )}
+              onDragStart={(e) => {
+                e.dataTransfer.setData("text/plain", job.id);
+                onDragStartJob?.(job.id);
+              }}
               onClick={() => onJobClick(job)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") onJobClick(job);
+              }}
               onMouseEnter={() => router.prefetch(`/dashboard/jobs/${job.id}`)}
             >
-              {/* Header: name + delete */}
-              <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{
-                    fontSize: 13, fontWeight: 700,
-                    color: "#111827",
-                    lineHeight: 1.3,
-                    overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-                  }}>
-                    {name}
+              {/* Name + delete */}
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className={cn("truncate text-sm leading-snug font-semibold", job.customer_name ? "text-ink" : "text-ink-muted italic")}>
+                    {job.customer_name || "No name yet"}
                   </div>
-                  <div style={{ fontSize: 11, color: "#9ca3af", marginTop: 2, fontWeight: 500 }}>
-                    {job.service_type || "—"}
-                    {job.unit_count > 0 && ` · ${job.unit_count} unit${job.unit_count !== 1 ? "s" : ""}`}
-                    {job.ac_brand ? ` · ${job.ac_brand}` : ""}
-                  </div>
+                  {job.customer_address && (
+                    <div className="mt-0.5 truncate text-xs text-ink-muted" title={job.customer_address}>
+                      {job.customer_address}
+                    </div>
+                  )}
                 </div>
                 <button
                   title="Delete job"
                   aria-label="Delete job"
-                  className="job-card-delete-btn"
+                  className="job-card-delete-btn -mt-0.5 -mr-1 grid size-6 shrink-0 place-items-center rounded-md text-ink-muted/60 hover:bg-bad-soft hover:text-bad"
                   onClick={(e) => { e.stopPropagation(); onDeleteJob(job); }}
-                  style={{
-                    width: 24, height: 24, borderRadius: 6, flexShrink: 0,
-                    background: "transparent", border: "none",
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    color: "#d1d5db", cursor: "pointer",
-                    transition: "color 0.15s, background 0.15s",
-                  }}
                 >
                   <IconTrash />
                 </button>
               </div>
 
-              {/* Meta */}
-              {(job.customers?.address || overdueDate) && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 4, color: "#6b7280", fontSize: 11.5 }}>
-                  {job.customers?.address && (
-                    <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                      <span style={{ flexShrink: 0, opacity: 0.6 }}><IconMapPin /></span>
-                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={job.customers.address}>
-                        {job.customers.address}
-                      </span>
-                    </div>
-                  )}
-                  {overdueDate && (
-                    <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                      <span style={{ flexShrink: 0, opacity: overdue ? 1 : 0.6, color: overdue ? "#ef4444" : "inherit" }}>
-                        <IconCalendar />
-                      </span>
-                      <span style={{ fontWeight: overdue ? 600 : 400, color: overdue ? "#ef4444" : "#6b7280" }}>
-                        {overdueDate}
-                      </span>
-                      {overdue && (
-                        <span style={{
-                          fontSize: 10, fontWeight: 600,
-                          color: "#dc2626",
-                          background: "#fef2f2",
-                          padding: "1px 5px",
-                          borderRadius: 4,
-                          letterSpacing: "0.2px",
-                        }}>
-                          overdue
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
+              {details && <div className="truncate text-xs text-ink-soft">{details}</div>}
 
-              {/* Footer: payment only */}
-              {job.quoted_amount > 0 && (
-                <div style={{
-                  display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 5,
-                  paddingTop: 8, borderTop: "1px solid #f3f4f6",
-                }}>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: "#111827" }}>
-                    ${job.quoted_amount.toFixed(2)}
-                  </span>
-                  <span style={{
-                    fontSize: 10, fontWeight: 600,
-                    color: job.payment_status === "Paid" ? "#059669" : "#d97706",
-                    background: job.payment_status === "Paid" ? "#f0fdf4" : "#fffbeb",
-                    padding: "1px 5px", borderRadius: 4,
-                  }}>
-                    {job.payment_status === "Paid" ? "Paid" : "Pending"}
-                  </span>
+              {/* When + money */}
+              {(when || job.quoted_amount > 0) && (
+                <div className="flex items-center justify-between gap-2 border-t border-line/70 pt-2">
+                  {when ? <Badge tone={when.tone} icon={<IconCalendar />} title={when.text}>{when.text}</Badge> : <span />}
+                  {job.quoted_amount > 0 && (
+                    <span className="flex shrink-0 items-center gap-1.5 text-[13px] font-semibold text-ink tabular-nums">
+                      {formatMoney(Number(job.quoted_amount))}
+                      <span
+                        className={cn("size-1.5 rounded-full", job.payment_status === "Paid" ? "bg-good" : "bg-warn")}
+                        title={job.payment_status === "Paid" ? "Paid" : "Payment pending"}
+                      />
+                    </span>
+                  )}
                 </div>
               )}
             </div>
           );
         })}
 
+        {total && total.count > jobs.length && (
+          <p className="px-2 pt-1 text-center text-xs text-ink-muted">
+            Showing the newest {jobs.length} of {total.count}. Use search or the list to find the rest.
+          </p>
+        )}
+
         {jobs.length === 0 && (
-          <div style={{
-            flex: 1, display: "flex", flexDirection: "column",
-            alignItems: "center", justifyContent: "center",
-            padding: "32px 16px", gap: 8,
-          }}>
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#d1d5db" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="3" width="18" height="18" rx="3" /><path d="M9 9h6M9 12h6M9 15h4" />
-            </svg>
-            <span style={{ color: "#c4c9d4", fontSize: 12, fontWeight: 500 }}>No jobs</span>
+          <div className="flex flex-1 items-center justify-center px-4 py-10 text-center text-[13px] text-ink-muted">
+            {EMPTY_COPY[getStageDisplay(stage)] ?? "No jobs here."}
           </div>
         )}
       </div>
