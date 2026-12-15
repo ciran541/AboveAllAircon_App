@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
+import { useSeenRelease } from '@/components/useSeenRelease'
 import Link from 'next/link'
 import Image from 'next/image'
 
@@ -16,6 +17,24 @@ interface SidebarProps {
   onClose?: () => void
   /** Failed integrations and accepted quotes waiting on a person; the badge on Alerts. */
   alertCount?: number
+  /** The current "What's new" guide, when there is one for this person. */
+  whatsNew?: { userId: string; releaseId: string }
+}
+
+/** Reopens the guide; the dot means it hasn't been seen on this computer. */
+function WhatsNewButton({ userId, releaseId }: { userId: string; releaseId: string }) {
+  const { seen } = useSeenRelease(userId)
+  return (
+    <button type="button" data-tour="whats-new" className="nav-item" style={{ marginBottom: 8 }} onClick={() => window.dispatchEvent(new Event('open-whats-new'))}>
+      <span className="nav-item-icon">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M19 16v4M17 18h4" />
+        </svg>
+      </span>
+      <span style={{ flex: 1 }}>What&apos;s new</span>
+      {seen !== null && seen !== releaseId && <span title="Not seen yet" style={{ width: 8, height: 8, borderRadius: 999, background: 'var(--color-brand)' }} />}
+    </button>
+  )
 }
 
 // ── SVG Icons ───────────────────────────────────────────────────────────────
@@ -153,7 +172,7 @@ function getInitials(name: string, email: string) {
   return email.substring(0, 2).toUpperCase()
 }
 
-export default function Sidebar({ email, fullName = '', role, isOpen, onClose, alertCount = 0 }: SidebarProps) {
+export default function Sidebar({ email, fullName = '', role, isOpen, onClose, alertCount = 0, whatsNew }: SidebarProps) {
   const router = useRouter()
   const pathname = usePathname()
   // Close sidebar when route changes on mobile
@@ -199,6 +218,7 @@ export default function Sidebar({ email, fullName = '', role, isOpen, onClose, a
         <button
           type="button"
           className="nav-item"
+          data-tour="search"
           onClick={() => window.dispatchEvent(new Event('open-command-palette'))}
           style={{ marginBottom: 6, border: '1px solid var(--border)', background: 'var(--bg-card)' }}
         >
@@ -222,6 +242,7 @@ export default function Sidebar({ email, fullName = '', role, isOpen, onClose, a
               key={item.href}
               href={item.href}
               className={`nav-item ${isActive ? 'active' : ''}`}
+              data-tour={item.href === '/dashboard/alerts' ? 'alerts' : undefined}
             >
               <span className="nav-item-icon">{item.icon}</span>
               <span style={{ flex: 1 }}>{item.label}</span>
@@ -241,6 +262,7 @@ export default function Sidebar({ email, fullName = '', role, isOpen, onClose, a
 
       {/* Footer */}
       <div className="sidebar-footer">
+        {whatsNew && <WhatsNewButton {...whatsNew} />}
         <div className="user-chip">
           <div className="user-avatar">{initials}</div>
           <div className="user-info">

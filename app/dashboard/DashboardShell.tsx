@@ -7,6 +7,9 @@ import Image from 'next/image'
 import { ToastProvider } from '@/components/ui/Toast'
 import CommandPalette from '@/components/CommandPalette'
 import LiveUpdates from '@/components/LiveUpdates'
+import UpdateNotice from '@/components/UpdateNotice'
+import WhatsNew from '@/components/WhatsNew'
+import { latestRelease } from '@/lib/releases'
 
 interface DashboardShellProps {
   children: React.ReactNode
@@ -19,6 +22,7 @@ interface DashboardShellProps {
 
 export default function DashboardShell({ children, email, fullName, role, alertCount = 0, userId }: DashboardShellProps) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
+  const release = latestRelease(role)
 
   return (
     <ToastProvider>
@@ -41,6 +45,7 @@ export default function DashboardShell({ children, email, fullName, role, alertC
         fullName={fullName} 
         role={role} 
         alertCount={alertCount}
+        whatsNew={userId && release ? { userId, releaseId: release.id } : undefined}
         isOpen={isSidebarOpen} 
         onClose={() => setIsSidebarOpen(false)} 
       />
@@ -50,6 +55,8 @@ export default function DashboardShell({ children, email, fullName, role, alertC
       </main>
       <CommandPalette isAdmin={role !== 'staff'} />
       {userId && role !== 'staff' && <LiveUpdates userId={userId} />}
+      {userId && release && <WhatsNew userId={userId} release={release} />}
+      <UpdateNotice />
     </div>
     </ToastProvider>
   )

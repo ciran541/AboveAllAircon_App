@@ -558,7 +558,7 @@ export default function JobsClient({
             <h1 className="text-xl font-semibold tracking-tight text-ink">Jobs</h1>
             <p className="text-[13px] whitespace-nowrap text-ink-muted">{summary}</p>
           </div>
-          <div className="order-last flex w-full flex-wrap items-center gap-2 min-[1240px]:order-none min-[1240px]:mr-auto min-[1240px]:ml-1 min-[1240px]:w-auto" role="group" aria-label="Quick filters">
+          <div className="order-last flex w-full flex-wrap items-center gap-2 min-[1240px]:order-none min-[1240px]:mr-auto min-[1240px]:ml-1 min-[1240px]:w-auto" role="group" aria-label="Quick filters" data-tour="quick-filters">
             {CHIPS.map((chip) => {
               const active = quickFilter === chip.key;
               return (
@@ -602,7 +602,7 @@ export default function JobsClient({
             )}
           </div>
           <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-[10px] bg-surface-muted p-1">
+            <div className="inline-flex rounded-[10px] bg-surface-muted p-1" data-tour="view-switch">
               {viewButton("board", "Board", (
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <rect x="3" y="3" width="5" height="18" rx="1"/><rect x="10" y="3" width="5" height="12" rx="1"/><rect x="17" y="3" width="5" height="16" rx="1"/>
