@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { cn } from "@/components/ui/cn";
 import { useSeenRelease } from "@/components/useSeenRelease";
-import type { Release } from "@/lib/releases";
+import { guideSince, type Release } from "@/lib/releases";
 
 /** Let the page settle first, so the offer doesn't land mid-click. */
 const OFFER_AFTER_MS = 1200;
@@ -44,10 +44,12 @@ function placeCard(box: Box, cardH: number): { top: number; left: number } {
   return { top: clamp(box.top - cardH - GAP, H - cardH), left };
 }
 
-export default function WhatsNew({ userId, release }: { userId: string; release: Release }) {
+export default function WhatsNew({ userId, releases }: { userId: string; releases: Release[] }) {
   const { seen, markSeen } = useSeenRelease(userId);
+  const release = guideSince(seen ?? "", releases)!;
   const [offering, setOffering] = useState(false);
-  const [step, setStep] = useState<number | null>(null);
+  // Holds its own guide: another tab finishing it must not change this one halfway.
+  const [tour, setTour] = useState<{ guide: Release; step: number } | null>(null);
 
   // Offer once, unless something else already has the person's attention.
   useEffect(() => {
@@ -61,11 +63,11 @@ export default function WhatsNew({ userId, release }: { userId: string; release:
   useEffect(() => {
     const open = () => {
       setOffering(false);
-      setStep(0);
+      setTour({ guide: guideSince(seen ?? "", releases)!, step: 0 });
     };
     window.addEventListener("open-whats-new", open);
     return () => window.removeEventListener("open-whats-new", open);
-  }, []);
+  }, [seen, releases]);
 
   // Answering either way counts as seen; the sidebar keeps it within reach.
   const decline = useCallback(() => {
@@ -73,11 +75,13 @@ export default function WhatsNew({ userId, release }: { userId: string; release:
     markSeen(release.id);
   }, [markSeen, release.id]);
   const finish = useCallback(() => {
-    setStep(null);
+    setTour(null);
     markSeen(release.id);
   }, [markSeen, release.id]);
 
-  if (step !== null) return <Tour release={release} index={step} onMove={setStep} onClose={finish} />;
+  if (tour) return <Tour release={tour.guide} index={tour.step} onMove={(step) => setTour({ ...tour, step })} onClose={finish} />;
+  // A single change is said in full right here, with nothing to walk through.
+  const short = release.steps.length === 1;
 
   return (
     <Modal
@@ -87,9 +91,9 @@ export default function WhatsNew({ userId, release }: { userId: string; release:
       title={release.title}
       description={release.intro}
       footer={
-        <>
+        short ? <Button variant="primary" onClick={decline}>Got it</Button> : <>
           <Button onClick={decline}>Not now</Button>
-          <Button variant="primary" onClick={() => { setOffering(false); setStep(0); }}>Show me</Button>
+          <Button variant="primary" onClick={() => { setOffering(false); setTour({ guide: release, step: 0 }); }}>Show me</Button>
         </>
       }
     />

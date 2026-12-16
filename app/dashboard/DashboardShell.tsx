@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import Sidebar from './Sidebar'
 import type { UserRole } from '@/lib/auth'
 import Image from 'next/image'
@@ -9,7 +9,7 @@ import CommandPalette from '@/components/CommandPalette'
 import LiveUpdates from '@/components/LiveUpdates'
 import UpdateNotice from '@/components/UpdateNotice'
 import WhatsNew from '@/components/WhatsNew'
-import { latestRelease } from '@/lib/releases'
+import { releasesFor } from '@/lib/releases'
 
 interface DashboardShellProps {
   children: React.ReactNode
@@ -22,7 +22,7 @@ interface DashboardShellProps {
 
 export default function DashboardShell({ children, email, fullName, role, alertCount = 0, userId }: DashboardShellProps) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
-  const release = latestRelease(role)
+  const releases = useMemo(() => releasesFor(role), [role])
 
   return (
     <ToastProvider>
@@ -45,7 +45,7 @@ export default function DashboardShell({ children, email, fullName, role, alertC
         fullName={fullName} 
         role={role} 
         alertCount={alertCount}
-        whatsNew={userId && release ? { userId, releaseId: release.id } : undefined}
+        whatsNew={userId && releases.length ? { userId, releaseId: releases[0].id } : undefined}
         isOpen={isSidebarOpen} 
         onClose={() => setIsSidebarOpen(false)} 
       />
@@ -55,7 +55,7 @@ export default function DashboardShell({ children, email, fullName, role, alertC
       </main>
       <CommandPalette isAdmin={role !== 'staff'} />
       {userId && role !== 'staff' && <LiveUpdates userId={userId} />}
-      {userId && release && <WhatsNew userId={userId} release={release} />}
+      {userId && releases.length > 0 && <WhatsNew userId={userId} releases={releases} />}
       <UpdateNotice />
     </div>
     </ToastProvider>

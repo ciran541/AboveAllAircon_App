@@ -930,7 +930,7 @@ export default function JobDetailClient({
       {showCompleteJobModal && <CompleteJobModal job={job} loading={loading} targetStage={targetStage} onClose={() => setShowCompleteJobModal(false)} onSubmit={handleCompleteJobSubmit} />}
       {showWhatsAppComposer && <WhatsAppComposer job={job} open onClose={() => setShowWhatsAppComposer(false)} />}
       {showInvoiceModal && (
-        <InvoicePreviewModal job={job} onClose={() => setShowInvoiceModal(false)} documentType={documentMode} quoteDeposit={quote?.deposit} onUpdateJob={(updates) => setJob((prev: any) => ({ ...prev, ...updates }))} />
+        <InvoicePreviewModal job={job} onClose={() => setShowInvoiceModal(false)} documentType={documentMode} quoteDeposit={quote?.deposit} quotePayTo={quote?.payTo} onUpdateJob={(updates) => setJob((prev: any) => ({ ...prev, ...updates }))} />
       )}
 
       <Modal

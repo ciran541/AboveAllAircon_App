@@ -26,6 +26,10 @@ const styles = StyleSheet.create({
     width: 105,
     marginBottom: 5,
   },
+  letswork: { flexDirection: 'row', alignItems: 'center', marginTop: 4, marginBottom: 12 },
+  letsworkLogo: { width: 92, height: 54, marginRight: 8 },
+  letsworkName: { fontFamily: 'Helvetica-Bold', fontSize: 19, letterSpacing: 0.3 },
+  letsworkSub: { fontFamily: 'Helvetica', fontSize: 10.5, letterSpacing: 0.6, color: '#2b3350', marginTop: 1 },
   companyInfo: {
     fontSize: 8.5,
     lineHeight: 1.45,
@@ -435,7 +439,9 @@ const Bullet: React.FC<{ text: string }> = ({ text }) => {
 };
 
 const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
-  const logoUrl = '/logo.png';
+  const isLetswork = data.paymentCompany === 'Letswork';
+  /** The terms are written for Above All Aircon; a Letswork document names Letswork. */
+  const named = (text: string) => (isLetswork ? text.replace(/Above All Aircon( Pte Ltd)?/g, 'Letswork Pte Ltd') : text);
 
   const formattedDeposit = `S$${data.depositCollected.toFixed(0)}`;
   const depositLabel = data.isQuotation
@@ -458,7 +464,20 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
         <View style={styles.headerRow}>
           {/* Left: logo + company info */}
           <View>
-            <Image src={logoUrl} style={styles.logo} />
+            {isLetswork ? (
+              <View style={styles.letswork}>
+                <Image src="/letswork-logo.png" style={styles.letsworkLogo} />
+                <View>
+                  <Text style={styles.letsworkName}>
+                    <Text style={{ color: '#d5232b' }}>LETS</Text>
+                    <Text style={{ color: '#1f3f94' }}>WORK</Text>
+                  </Text>
+                  <Text style={styles.letsworkSub}>PRIVATE <Text style={{ fontFamily: 'Helvetica-Bold' }}>LIMITED</Text></Text>
+                </View>
+              </View>
+            ) : (
+              <Image src="/logo.png" style={styles.logo} />
+            )}
             <View style={styles.companyInfo}>
               <Text style={styles.bold}>21 BUKIT BATOK CRESCENT</Text>
               <Text style={styles.bold}>#12-78 WCEGA TOWER</Text>
@@ -650,13 +669,13 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
               <View style={styles.termsColLeft}>
                 <Text style={styles.termsHeading}>DEPOSIT &amp; VALIDITY</Text>
                 {data.depositTermsText ? (
-                  <Text style={styles.disclaimerText}>{data.depositTermsText}</Text>
+                  <Text style={styles.disclaimerText}>{named(data.depositTermsText)}</Text>
                 ) : null}
               </View>
               <View style={styles.termsColRight}>
                 <Text style={styles.termsHeading}>INSTALLATION NOTICE</Text>
                 {data.disclaimerText ? (
-                  <Text style={styles.disclaimerText}>{data.disclaimerText}</Text>
+                  <Text style={styles.disclaimerText}>{named(data.disclaimerText)}</Text>
                 ) : null}
               </View>
             </View>
@@ -705,13 +724,13 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
                       <>
                         <Text style={styles.termsHeading}>BALANCE PAYMENT TERMS</Text>
                         <Text style={[styles.disclaimerText, { marginBottom: 4 }]}>
-                          In the event the Client fails to remit payment within seven (7) calendar days of the invoice date, Above All Aircon Pte Ltd reserves the right to exercise any or all of the following remedies:
+                          {named('In the event the Client fails to remit payment within seven (7) calendar days of the invoice date, Above All Aircon Pte Ltd reserves the right to exercise any or all of the following remedies:')}
                         </Text>
                         <View style={styles.balanceTermsBulletRow}>
                           <View style={styles.balanceTermsBulletDot} />
                           <Text style={styles.balanceTermsBulletText}>
                             <Text style={styles.balanceTermsBulletTitle}>Suspension of Services: </Text>
-                            Above All Aircon may immediately pause all active project workflows, production, and deliveries without liability for any resulting delays. Services will resume only upon receipt of the outstanding balance in cleared funds.
+                            {named('Above All Aircon may immediately pause all active project workflows, production, and deliveries without liability for any resulting delays. Services will resume only upon receipt of the outstanding balance in cleared funds.')}
                           </Text>
                         </View>
                         <View style={styles.balanceTermsBulletRow}>
@@ -725,7 +744,7 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
                           <View style={styles.balanceTermsBulletDot} />
                           <Text style={styles.balanceTermsBulletText}>
                             <Text style={styles.balanceTermsBulletTitle}>Collection Costs: </Text>
-                            The Client agrees to indemnify Above All Aircon for all reasonable costs incurred in recovering overdue amounts, including legal fees and third-party collection agency expenses.
+                            {named('The Client agrees to indemnify Above All Aircon for all reasonable costs incurred in recovering overdue amounts, including legal fees and third-party collection agency expenses.')}
                           </Text>
                         </View>
                       </>
@@ -733,7 +752,7 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
                       <>
                         <Text style={styles.termsHeading}>DEPOSIT &amp; VALIDITY</Text>
                         {data.depositTermsText ? (
-                          <Text style={styles.disclaimerText}>{data.depositTermsText}</Text>
+                          <Text style={styles.disclaimerText}>{named(data.depositTermsText)}</Text>
                         ) : null}
                       </>
                     )}
@@ -742,7 +761,7 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
                   <View style={styles.termsColRight}>
                     <Text style={styles.termsHeading}>INSTALLATION NOTICE</Text>
                     {data.disclaimerText ? (
-                      <Text style={styles.disclaimerText}>{data.disclaimerText}</Text>
+                      <Text style={styles.disclaimerText}>{named(data.disclaimerText)}</Text>
                     ) : null}
                   </View>
                 </View>

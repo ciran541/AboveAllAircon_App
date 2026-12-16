@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import InvoicePDF, { InvoiceData } from './InvoicePDF';
 import { saveJob } from '@/app/actions/jobActions';
 import { useRouter } from 'next/navigation';
+import type { PayTo } from '@/lib/paynow';
 import { DEPOSIT_TERMS, INSTALLATION_TERMS, suggestedDeposit } from '@/lib/quoteTerms';
 
 const PDFViewer = dynamic(
@@ -23,6 +24,8 @@ interface InvoicePreviewModalProps {
   documentType?: 'invoice' | 'quotation' | 'receipt';
   /** Deposit asked for on the job's online quote, when there is one. */
   quoteDeposit?: number | null;
+  /** Which company that quote's deposit goes to, so the document matches. */
+  quotePayTo?: PayTo;
   onUpdateJob?: (updates: any) => void;
 }
 
@@ -32,7 +35,7 @@ const arrToText = (arr: string[]) => arr.join('\n');
 // blank lines (rendered as a one-line vertical gap by the PDF).
 const textToArr = (text: string) => text.split('\n');
 
-export default function InvoicePreviewModal({ job, onClose, documentType = 'invoice', quoteDeposit = null, onUpdateJob }: InvoicePreviewModalProps) {
+export default function InvoicePreviewModal({ job, onClose, documentType = 'invoice', quoteDeposit = null, quotePayTo, onUpdateJob }: InvoicePreviewModalProps) {
   const [mounted, setMounted] = useState(false);
   const router = useRouter();
 
@@ -96,7 +99,7 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
     isQuotation,
     cvRedeemed: Boolean(job?.cv_redeemed),
     cvAmount: Number(job?.cv_amount || 300),
-    paymentCompany: 'Above All Aircon',
+    paymentCompany: quotePayTo === 'letswork' ? 'Letswork' : 'Above All Aircon',
     hideMaterialsHeading: false,
     hideWarranty: false,
     fullyPaid: isReceipt,

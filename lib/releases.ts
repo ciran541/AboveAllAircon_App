@@ -2,7 +2,8 @@
  * lib/releases.ts — the "What's new" guide people see after an update.
  *
  * To announce an update: add an entry at the TOP of RELEASES. Everyone gets
- * that guide once, the next time they open the app. Skip it for small fixes.
+ * that guide once, the next time they open the app; someone who missed earlier
+ * ones gets them together. Skip it for small fixes.
  *
  * Writing steps: one idea each, what to do rather than how it was built, at
  * most about seven. `target` is the CSS selector of the thing to point at
@@ -31,6 +32,18 @@ export type Release = {
 };
 
 export const RELEASES: Release[] = [
+  {
+    id: "2026-12-16-letswork",
+    title: "New: Letswork invoices",
+    intro: "Open a job and click Quotation, Invoice or Receipt. Under Payment Company Selection, choose Letswork: the logo, company name and UEN change to Letswork.",
+    roles: ["admin"],
+    steps: [
+      {
+        title: "New: Letswork invoices",
+        body: "Open a job and click Quotation, Invoice or Receipt. Under Payment Company Selection, choose Letswork: the logo, company name and UEN change to Letswork.",
+      },
+    ],
+  },
   {
     id: "2026-12-15-revamp",
     title: "The app has been updated",
@@ -78,7 +91,28 @@ export const RELEASES: Release[] = [
   },
 ];
 
-/** The newest guide for this role, or null. */
-export function latestRelease(role: UserRole, releases: Release[] = RELEASES): Release | null {
-  return releases.find((r) => r.roles.includes(role) && r.steps.length > 0) ?? null;
+/** Guides for this role, newest first. */
+export const releasesFor = (role: UserRole, releases: Release[] = RELEASES) =>
+  releases.filter((r) => r.roles.includes(role) && r.steps.length > 0);
+
+/** Longer than this and nobody finishes it. */
+export const MAX_STEPS = 8;
+
+/**
+ * One guide made of everything after `seen` (the id last seen; "" for never),
+ * newest first, introduced by the oldest. With nothing new, it's the recent
+ * ones again, for people who reopen it.
+ */
+export function guideSince(seen: string, releases: Release[]): Release | null {
+  const at = releases.findIndex((r) => r.id === seen);
+  const wanted = at > 0 ? releases.slice(0, at) : releases;
+  const parts: Release[] = [];
+  let steps = 0;
+  for (const r of wanted) {
+    if (parts.length && steps + r.steps.length > MAX_STEPS) break;
+    parts.push(r);
+    steps += r.steps.length;
+  }
+  const oldest = parts.at(-1);
+  return oldest ? { ...oldest, id: parts[0].id, steps: parts.flatMap((r) => r.steps) } : null;
 }
