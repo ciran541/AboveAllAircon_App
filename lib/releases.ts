@@ -33,14 +33,26 @@ export type Release = {
 
 export const RELEASES: Release[] = [
   {
-    id: "2026-12-16-letswork",
-    title: "New: Letswork invoices",
-    intro: "Open a job and click Quotation, Invoice or Receipt. Under Payment Company Selection, choose Letswork: the logo, company name and UEN change to Letswork.",
+    id: "2026-12-17-deposit-invoice",
+    title: "New: deposit-only invoices",
+    intro: "Open a job, click Invoice and choose Letswork under Payment Company Selection. It asks for the deposit only and says Pending. When the money arrives, click \"Mark as received\".",
     roles: ["admin"],
     steps: [
       {
-        title: "New: Letswork invoices",
-        body: "Open a job and click Quotation, Invoice or Receipt. Under Payment Company Selection, choose Letswork: the logo, company name and UEN change to Letswork.",
+        title: "New: deposit-only invoices",
+        body: "Open a job, click Invoice and choose Letswork under Payment Company Selection. It asks for the deposit only and says Pending. When the money arrives, click \"Mark as received\".",
+      },
+    ],
+  },
+  {
+    id: "2026-12-16-letswork",
+    title: "New: Letswork logo",
+    intro: "Open a job and click Quotation, Invoice or Receipt. Use Logo Selection to switch the logo, and Payment Company Selection to switch the UEN. You can mix them.",
+    roles: ["admin"],
+    steps: [
+      {
+        title: "New: Letswork logo",
+        body: "Open a job and click Quotation, Invoice or Receipt. Use Logo Selection to switch the logo, and Payment Company Selection to switch the UEN. You can mix them.",
       },
     ],
   },
@@ -96,7 +108,7 @@ export const releasesFor = (role: UserRole, releases: Release[] = RELEASES) =>
   releases.filter((r) => r.roles.includes(role) && r.steps.length > 0);
 
 /** Longer than this and nobody finishes it. */
-export const MAX_STEPS = 8;
+export const MAX_STEPS = 9;
 
 /**
  * One guide made of everything after `seen` (the id last seen; "" for never),

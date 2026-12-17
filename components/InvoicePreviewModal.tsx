@@ -2,9 +2,11 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
+import { Button } from '@/components/ui/Button';
 import InvoicePDF, { InvoiceData } from './InvoicePDF';
 import { saveJob } from '@/app/actions/jobActions';
 import { useRouter } from 'next/navigation';
+import { depositStatus, depositToAsk, sgd } from '@/lib/depositInvoice';
 import type { PayTo } from '@/lib/paynow';
 import { DEPOSIT_TERMS, INSTALLATION_TERMS, suggestedDeposit } from '@/lib/quoteTerms';
 
@@ -45,6 +47,9 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
   const existingDeposit = Number(job?.deposit_collected || 0);
   const existingFinalPayment = Number(job?.final_payment_collected || 0);
   const defaultDeposit = (isQuotation && existingDeposit === 0) ? (quoteDeposit ?? suggestedDeposit(defaultQuoted)) : existingDeposit;
+  // Letswork collects deposits; once that's in, the next invoice is the balance,
+  // which comes from Above All Aircon.
+  const startWithLetswork = quotePayTo === 'letswork' && (isQuotation || (!isReceipt && existingDeposit < Number(quoteDeposit || 0)));
   // For receipt: balance = 0 (fully paid). For invoice: compute remaining.
   const defaultBalance = isReceipt
     ? 0
@@ -99,7 +104,10 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
     isQuotation,
     cvRedeemed: Boolean(job?.cv_redeemed),
     cvAmount: Number(job?.cv_amount || 300),
-    paymentCompany: quotePayTo === 'letswork' ? 'Letswork' : 'Above All Aircon',
+    paymentCompany: startWithLetswork ? 'Letswork' : 'Above All Aircon',
+    logoCompany: startWithLetswork && !isQuotation ? 'Letswork' : 'Above All Aircon',
+    depositOnly: startWithLetswork && !isQuotation,
+    hideJobPrices: true,
     hideMaterialsHeading: false,
     hideWarranty: false,
     fullyPaid: isReceipt,
@@ -165,8 +173,26 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
     setData(prev => ({ ...prev, balancePaymentTermsText: e.target.value }));
   };
 
+  // ── Deposit-only invoice ──────────────────────────────────────────────────
+  const canBeDepositOnly = !isQuotation && !isReceipt;
+  const depositOnly = canBeDepositOnly && !!data.depositOnly;
+  const setCompany = (paymentCompany: 'Above All Aircon' | 'Letswork') =>
+    setData(prev => ({ ...prev, paymentCompany, depositOnly: canBeDepositOnly && paymentCompany === 'Letswork' }));
+  // As it was on opening: `job` follows the typing here, and recording a part
+  // payment must not shrink the deposit being asked for.
+  const [collectedOnOpening] = useState(existingDeposit);
+  /** null = follow the online quote, or the usual 40%. */
+  const [typedDepositDue, setTypedDepositDue] = useState<string | null>(null);
+  const depositDue = typedDepositDue !== null
+    ? Number(typedDepositDue) || 0
+    : depositToAsk({ quoteDeposit, collected: collectedOnOpening, payable: data.quotedAmount - (data.cvRedeemed ? data.cvAmount || 0 : 0) });
+  const deposit = depositStatus(depositDue, data.depositCollected);
+  const pdfData: InvoiceData = { ...data, depositOnly, depositDue };
+  const markDepositReceived = () =>
+    setData(prev => ({ ...prev, depositCollected: depositDue, balance: prev.quotedAmount - depositDue - (prev.cvRedeemed ? prev.cvAmount || 0 : 0) }));
+
   // ── Saving ────────────────────────────────────────────────────────────────
-  // Only what someone changed here is written back. This used to save 1.5s
+  // Only the boxes someone changed here are written back. This used to save 1.5s
   // after opening, untouched: a quotation recorded its *suggested* deposit as
   // money already collected, and jobs without a quote got the sample text.
   const toSave = {
@@ -183,12 +209,18 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
   const key = JSON.stringify(toSave);
   const [openedWith] = useState(key);
   const lastSaved = useRef(key);
-  const touched = useRef(false);
+  const changed = useRef(new Set<string>());
+  /** The boxes changed since opening (including any changed back). */
+  const changedOnly = () => {
+    const now = JSON.parse(key);
+    const opened = JSON.parse(openedWith);
+    for (const f of Object.keys(now)) if (now[f] !== opened[f]) changed.current.add(f);
+    return Object.fromEntries(Object.entries(now).filter(([f]) => changed.current.has(f)));
+  };
 
   useEffect(() => {
-    if (key !== openedWith) touched.current = true;
-    if (!touched.current) return;
-    const updates = JSON.parse(key);
+    const updates = changedOnly();
+    if (changed.current.size === 0) return;
     onUpdateJob?.(updates);
     if (key === lastSaved.current) return;
     const timer = setTimeout(() => {
@@ -204,8 +236,8 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
     // Don't lose the last second of typing.
     if (key !== lastSaved.current) {
       lastSaved.current = key;
-      saveJob({ id: job.id, ...JSON.parse(key) }).then(() => router.refresh());
-    } else if (touched.current) {
+      saveJob({ id: job.id, ...changedOnly() }).then(() => router.refresh());
+    } else if (changed.current.size > 0) {
       router.refresh();
     }
     onClose();
@@ -253,7 +285,7 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
               padding: '8px 16px', borderRadius: 8, border: '1px solid #d9d1c4',
               background: '#fff', fontWeight: 600, cursor: 'pointer', color: '#57504a',
             }}>Close</button>
-            <PDFDownloadLink document={<InvoicePDF data={data} />} fileName={`${isReceipt ? 'Receipt' : isQuotation ? 'Quotation' : 'Invoice'}_${data.invoiceNo}.pdf`}>
+            <PDFDownloadLink document={<InvoicePDF data={pdfData} />} fileName={`${isReceipt ? 'Receipt' : isQuotation ? 'Quotation' : depositOnly ? 'Deposit_Invoice' : 'Invoice'}_${data.invoiceNo}.pdf`}>
               {({ loading }) => (
                 <button disabled={loading} style={{
                   padding: '8px 16px', borderRadius: 8, border: 'none',
@@ -291,6 +323,24 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
                 </div>
               </div>
 
+              <div style={{ background: '#f0f9ff', padding: 12, borderRadius: 10, border: '1px solid #bae6fd' }} role="radiogroup" aria-labelledby="logo-choice">
+                <span id="logo-choice" style={labelStyle}>Logo Selection</span>
+                <div style={{ display: 'flex', gap: 20, marginTop: 8 }}>
+                  {(['Above All Aircon', 'Letswork'] as const).map((company) => (
+                    <label key={company} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                      <input
+                        type="radio"
+                        name="logoCompany"
+                        value={company}
+                        checked={data.logoCompany === company}
+                        onChange={() => setData(prev => ({ ...prev, logoCompany: company }))}
+                      />
+                      {company}
+                    </label>
+                  ))}
+                </div>
+              </div>
+
               <div style={{ background: '#f0f9ff', padding: 12, borderRadius: 10, border: '1px solid #bae6fd' }}>
                 <label style={labelStyle}>Payment Company Selection</label>
                 <div style={{ display: 'flex', gap: 20, marginTop: 8 }}>
@@ -300,7 +350,7 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
                       name="paymentCompany" 
                       value="Above All Aircon" 
                       checked={data.paymentCompany === 'Above All Aircon'} 
-                      onChange={() => setData(prev => ({ ...prev, paymentCompany: 'Above All Aircon' }))} 
+                      onChange={() => setCompany('Above All Aircon')} 
                     />
                     Above All Aircon
                   </label>
@@ -310,12 +360,50 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
                       name="paymentCompany" 
                       value="Letswork" 
                       checked={data.paymentCompany === 'Letswork'} 
-                      onChange={() => setData(prev => ({ ...prev, paymentCompany: 'Letswork' }))} 
+                      onChange={() => setCompany('Letswork')} 
                     />
                     Letswork
                   </label>
                 </div>
               </div>
+
+              {canBeDepositOnly && (
+                <div className="rounded-[10px] border border-line bg-canvas p-3" role="radiogroup" aria-labelledby="invoice-for">
+                  <span id="invoice-for" style={labelStyle}>What is this invoice for?</span>
+                  <div className="mt-2 flex gap-5">
+                    {([[true, 'Deposit only'], [false, 'Full price and balance']] as const).map(([value, label]) => (
+                      <label key={label} className="flex cursor-pointer items-center gap-1.5 text-[13px]">
+                        <input type="radio" name="depositOnly" checked={depositOnly === value} onChange={() => setData(prev => ({ ...prev, depositOnly: value }))} />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                  {depositOnly && (
+                    <div className="mt-3 flex flex-col gap-3 border-t border-line pt-3">
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label style={labelStyle} htmlFor="deposit-due">Deposit to ask for ($)</label>
+                          <input id="deposit-due" type="number" min={0} step="0.01" value={typedDepositDue ?? depositDue} onChange={(e) => setTypedDepositDue(e.target.value)} style={inputStyle} />
+                        </div>
+                        <div>
+                          <label style={labelStyle} htmlFor="deposit-received">Received so far ($)</label>
+                          <input id="deposit-received" name="depositCollected" type="number" min={0} step="0.01" value={data.depositCollected} onChange={handleChange} style={inputStyle} />
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 text-[13px]">
+                        <p role="status">
+                          Status: <strong className={deposit.state === 'paid' ? 'text-good' : 'text-warn'}>{deposit.state === 'paid' ? 'Paid' : deposit.state === 'part' ? `Part paid, ${sgd(deposit.stillToPay)} to go` : 'Pending'}</strong>
+                        </p>
+                        {deposit.state !== 'paid' && depositDue > 0 && <Button size="sm" onClick={markDepositReceived}>Mark as received</Button>}
+                      </div>
+                      <label className="flex cursor-pointer items-center gap-2 text-[13px]">
+                        <input type="checkbox" name="hideJobPrices" checked={!!data.hideJobPrices} onChange={handleChange} />
+                        Hide prices in the job description
+                      </label>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Row 2 */}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
@@ -419,7 +507,7 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
                 />
               </div>
 
-              {!isQuotation && !isReceipt && (
+              {!isQuotation && !isReceipt && !depositOnly && (
                 <div style={{ marginTop: 10, background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 8, padding: 10 }}>
                   <label style={{ ...labelStyle, color: '#b45309' }}>⚠️ Balance Payment Terms <span style={{ fontWeight: 400, color: '#9c9488' }}>(shown on invoice only)</span></label>
                   <textarea
@@ -445,6 +533,7 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
 
               {divider}
               <h3 style={sectionHeadStyle}>Financials</h3>
+              {depositOnly && <p className="text-xs text-ink-muted">For the job only. The customer sees just the deposit on this invoice.</p>}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, paddingBottom: 32 }}>
                 <div>
@@ -467,7 +556,7 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
           {/* ── Right: PDF Viewer ── */}
           <div style={{ width: '60%', background: '#d9d1c4', display: 'flex', flexDirection: 'column' }}>
             <PDFViewer width="100%" height="100%" style={{ border: 'none' }}>
-              <InvoicePDF data={data} />
+              <InvoicePDF data={pdfData} />
             </PDFViewer>
           </div>
 

@@ -1,6 +1,8 @@
 import React from 'react';
 import { Page, Text, View, Document, StyleSheet, Image } from '@react-pdf/renderer';
 
+import { depositStatus, sgd, withoutPrices } from '@/lib/depositInvoice';
+
 const BLUE = '#7bc7fb';
 const BLACK = '#000000';
 
@@ -350,6 +352,8 @@ const styles = StyleSheet.create({
   balanceBg: {
     backgroundColor: '#00ff00',
   },
+  pendingBg: { backgroundColor: '#fef3c7' },
+  pendingText: { color: '#b45309', fontFamily: 'Times-Bold' },
   balancePaidBg: {
     backgroundColor: '#dcfce7',
   },
@@ -404,7 +408,14 @@ export interface InvoiceData {
   isQuotation?: boolean;
   cvRedeemed?: boolean;
   cvAmount?: number;
+  /** Whose UEN the customer pays to. */
   paymentCompany?: 'Above All Aircon' | 'Letswork';
+  /** Whose letterhead it carries; chosen separately from who is paid. */
+  logoCompany?: 'Above All Aircon' | 'Letswork';
+  /** Invoice for the deposit alone: no full price, no balance. */
+  depositOnly?: boolean;
+  depositDue?: number;       // The deposit being asked for (depositCollected is what came in)
+  hideJobPrices?: boolean;   // Deposit invoices: take prices out of the description
   hideMaterialsHeading?: boolean;
   hideWarranty?: boolean;    // When true: omits the whole Warranty section (heading + bullets)
   fullyPaid?: boolean;       // When true: shows PAID stamp + zero balance
@@ -439,9 +450,14 @@ const Bullet: React.FC<{ text: string }> = ({ text }) => {
 };
 
 const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
-  const isLetswork = data.paymentCompany === 'Letswork';
+  const isLetswork = data.logoCompany === 'Letswork';
   /** The terms are written for Above All Aircon; a Letswork document names Letswork. */
   const named = (text: string) => (isLetswork ? text.replace(/Above All Aircon( Pte Ltd)?/g, 'Letswork Pte Ltd') : text);
+
+  const depositOnly = !!data.depositOnly && !data.isQuotation && !data.fullyPaid;
+  const depositDue = data.depositDue || 0;
+  const status = depositStatus(depositDue, data.depositCollected);
+  const clean = (lines: string[]) => (depositOnly && data.hideJobPrices ? withoutPrices(lines) : lines);
 
   const formattedDeposit = `S$${data.depositCollected.toFixed(0)}`;
   const depositLabel = data.isQuotation
@@ -487,7 +503,7 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
 
           {/* Right: Invoice title + details */}
           <View style={styles.invoiceBlock}>
-            <Text style={styles.invoiceTitle}>{data.isQuotation ? 'Quotation' : 'Invoice'}</Text>
+            <Text style={styles.invoiceTitle}>{data.isQuotation ? 'Quotation' : depositOnly ? 'Deposit Invoice' : 'Invoice'}</Text>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>{data.isQuotation ? 'Quotation No:' : 'Invoice No:'}</Text>
               <Text style={styles.detailValue}>{data.invoiceNo}</Text>
@@ -556,7 +572,8 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
                   <Text>1</Text>
                 </View>
                 <View style={[styles.tdDesc, { paddingTop: 7, paddingBottom: 0 }]}>
-                  {data.units.map((u, i) => (
+                  {depositOnly && <Text style={[styles.descBold, { marginBottom: 6 }]}>Deposit for:</Text>}
+                  {clean(data.units).map((u, i) => (
                     u.trim()
                       ? <Text key={i} style={styles.descBold}>{keepIndent(u)}</Text>
                       : <View key={i} style={styles.blankLine} />
@@ -566,7 +583,7 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
                   <Text>1</Text>
                 </View>
                 <View style={[styles.tdAmt, { paddingTop: 4, paddingBottom: 0 }]}>
-                  <Text>S${data.quotedAmount.toFixed(0)}</Text>
+                  <Text>{depositOnly ? sgd(depositDue) : `S$${data.quotedAmount.toFixed(0)}`}</Text>
                 </View>
               </View>
 
@@ -580,7 +597,7 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
                       <View style={styles.smallSpacer} />
                     </>
                   )}
-                  {data.materials.map((m, i) => (
+                  {clean(data.materials).map((m, i) => (
                     <Bullet key={i} text={m} />
                   ))}
 
@@ -603,8 +620,13 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
           {/* Totals */}
           <View style={styles.totalsRow}>
             <View style={styles.totalsLeftCell}>
+              {depositOnly && status.state === 'paid' && (
+                <View style={{ alignItems: 'center', justifyContent: 'center', flex: 1 }}>
+                  <Text style={[styles.leftCellPaynow, styles.balancePaidText]}>Deposit received. Thank you!</Text>
+                </View>
+              )}
               {/* PayNow / UEN */}
-              {!data.fullyPaid && (
+              {!data.fullyPaid && !(depositOnly && status.state === 'paid') && (
                 <View style={{ alignItems: 'center', justifyContent: 'center', flex: 1 }}>
                   <Text style={styles.leftCellPaynow}>
                     Please make a paynow transfer to our company UEN
@@ -616,7 +638,36 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
                   )}
                 </View>
               )}
+              {depositOnly && (
+                <Text style={[styles.leftCellPaynow, { fontFamily: 'Times-Roman' }]}>
+                  This invoice is for the deposit only. {isLetswork ? 'Above All Aircon Pte Ltd will invoice the balance separately.' : 'The balance will be invoiced separately.'}
+                </Text>
+              )}
             </View>
+            {depositOnly ? (
+            <View style={styles.totalsRightCol}>
+              <View style={styles.totalLine}>
+                <Text style={[styles.totalLabelCell, status.state === 'pending' ? styles.balanceBg : {}]}>Deposit{status.state === 'pending' ? '\nto pay' : ''}</Text>
+                <Text style={[styles.totalValueCell, status.state === 'pending' ? styles.balanceBg : {}]}>{sgd(depositDue)}</Text>
+              </View>
+              {status.state === 'part' && (
+                <>
+                  <View style={styles.totalLine}>
+                    <Text style={styles.totalLabelCell}>Received</Text>
+                    <Text style={styles.totalValueCell}>{sgd(data.depositCollected)}</Text>
+                  </View>
+                  <View style={styles.totalLine}>
+                    <Text style={[styles.totalLabelCell, styles.balanceBg]}>Still to pay</Text>
+                    <Text style={[styles.totalValueCell, styles.balanceBg]}>{sgd(status.stillToPay)}</Text>
+                  </View>
+                </>
+              )}
+              <View style={styles.totalLine}>
+                <Text style={[styles.totalLabelCell, status.state === 'paid' ? styles.balancePaidBg : styles.pendingBg]}>Status</Text>
+                <Text style={[styles.totalValueCell, ...(status.state === 'paid' ? [styles.balancePaidBg, styles.balancePaidText] : [styles.pendingBg, styles.pendingText])]}>{status.label}</Text>
+              </View>
+            </View>
+            ) : (
             <View style={styles.totalsRightCol}>
               <View style={styles.totalLine}>
                 <Text style={styles.totalLabelCell}>Total</Text>
@@ -656,6 +707,7 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
                 </View>
               )}
             </View>
+            )}
           </View>
         </View>
 
@@ -709,7 +761,7 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
 
           {/* ── TERMS & CONDITIONS ── */}
           {(() => {
-            const showBalanceInLeft = !data.depositTermsText && !!data.balancePaymentTermsText;
+            const showBalanceInLeft = !depositOnly && !data.depositTermsText && !!data.balancePaymentTermsText;
             const hasContent = data.disclaimerText || data.depositTermsText || showBalanceInLeft;
             if (!hasContent) return null;
             return (
@@ -774,7 +826,7 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
             <View style={styles.signatureLeft}>
               <Text style={styles.signatureLabel}>Client Acknowledgement</Text>
               <Text style={[styles.signatureCaption, { marginBottom: 14 }]}>
-                By signing below, I/We confirm receipt of this invoice and agree to the balance payment terms stated above.
+                By signing below, I/We confirm receipt of this invoice and agree to the {depositOnly ? '' : 'balance payment '}terms stated above.
               </Text>
               <View style={styles.signatureLine} />
               <Text style={styles.signatureCaption}>Client Signature &amp; Date</Text>
@@ -790,7 +842,7 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
 
           {/* ── FOOTER ── */}
           <View style={styles.footer}>
-            {data.cvRedeemed && (
+            {data.cvRedeemed && !depositOnly && (
               <Text style={[styles.footerBold, { marginBottom: 12, color: '#10b981' }]}>
                 CV redeemed (SG Climate Voucher)
               </Text>
