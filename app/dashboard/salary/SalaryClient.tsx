@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback } from 'react'
+import { useState, useCallback, type Dispatch, type SetStateAction } from 'react'
 import WorkersTab from './WorkersTab'
 import OtEntriesTab from './OtEntriesTab'
 import BonusEntriesTab from './BonusEntriesTab'
@@ -9,6 +9,7 @@ import * as salaryActions from '@/app/actions/salaryActions'
 import { Button, Spinner } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Field'
 import { cn } from '@/components/ui/cn'
+import type { TimeOffKind } from '@/lib/timeOff'
 
 interface SalaryClientProps {
   role: 'admin' | 'staff'
@@ -17,6 +18,7 @@ interface SalaryClientProps {
   initialPayslips: any[]
   initialOtEntries: any[]
   initialBonusEntries: any[]
+  initialTimeOff: any[]
   initialMonth: number
   initialYear: number
 }
@@ -26,13 +28,14 @@ const MONTH_NAMES = ['', 'January', 'February', 'March', 'April', 'May', 'June',
 type Tab = 'workers' | 'ot' | 'bonus' | 'payslips'
 
 export default function SalaryClient({
-  role, initialWorkers, initialPayslips, initialOtEntries, initialBonusEntries, initialMonth, initialYear,
+  role, initialWorkers, initialPayslips, initialOtEntries, initialBonusEntries, initialTimeOff, initialMonth, initialYear,
 }: SalaryClientProps) {
   const [activeTab, setActiveTab] = useState<Tab>(role === 'staff' ? 'ot' : 'workers')
   const [workers, setWorkers] = useState(initialWorkers)
   const [payslips, setPayslips] = useState(initialPayslips)
   const [otEntries, setOtEntries] = useState(initialOtEntries)
   const [bonusEntries, setBonusEntries] = useState(initialBonusEntries)
+  const [timeOff, setTimeOff] = useState(initialTimeOff)
   const [month, setMonth] = useState(initialMonth)
   const [year, setYear] = useState(initialYear)
   const [isMonthLoading, setIsMonthLoading] = useState(false)
@@ -41,14 +44,16 @@ export default function SalaryClient({
   async function changeMonthYear(m: number, y: number) {
     setMonth(m); setYear(y)
     setIsMonthLoading(true)
-    const [payRes, otRes, bonusRes] = await Promise.all([
+    const [payRes, otRes, bonusRes, timeOffRes] = await Promise.all([
       salaryActions.getPayslips(m, y),
       salaryActions.getOtEntries(m, y),
       salaryActions.getBonusEntries(m, y),
+      salaryActions.getTimeOffEntries(m, y),
     ])
     setPayslips(!('error' in payRes) ? payRes.payslips ?? [] : [])
     setOtEntries(!('error' in otRes) ? otRes.entries ?? [] : [])
     setBonusEntries(!('error' in bonusRes) ? bonusRes.entries ?? [] : [])
+    setTimeOff(!('error' in timeOffRes) ? timeOffRes.entries ?? [] : [])
     setIsMonthLoading(false)
   }
 
@@ -71,35 +76,29 @@ export default function SalaryClient({
     return result
   }, [])
 
-  // OT actions
-  const handleAddBulkOtEntries = useCallback(async (entries: any[]) => {
-    const result = await salaryActions.addBulkOtEntries(entries)
-    if (result && !('error' in result) && result.entries) {
-      setOtEntries(prev => [...prev, ...result.entries].sort((a: any, b: any) => a.entry_date.localeCompare(b.entry_date)))
+  /**
+   * After entries are added or removed: updates the list on screen, and swaps
+   * in any unsigned payslips the server recalculated.
+   */
+  const applyChange = useCallback((result: any, setList: Dispatch<SetStateAction<any[]>>, removedId?: string) => {
+    if (!result || result.error) return result
+    if (removedId) setList(prev => prev.filter(e => e.id !== removedId))
+    else {
+      // Entries dated in another month are saved, but don't belong on this screen.
+      const shown = (result.entries ?? []).filter((e: any) => e.entry_date.startsWith(`${year}-${String(month).padStart(2, '0')}`))
+      setList(prev => [...prev, ...shown].sort((a, b) => a.entry_date.localeCompare(b.entry_date)))
     }
+    const updated = new Map((result.payslips ?? []).map((p: any) => [p.id, p]))
+    if (updated.size) setPayslips(prev => prev.map(p => updated.get(p.id) ?? p))
     return result
-  }, [])
+  }, [month, year])
 
-  const handleDeleteOtEntry = useCallback(async (id: string) => {
-    const result = await salaryActions.deleteOtEntry(id)
-    if (result && !('error' in result) && result.success) setOtEntries(prev => prev.filter((e: any) => e.id !== id))
-    return result
-  }, [])
-
-  // Bonus actions
-  const handleAddBulkBonusEntries = useCallback(async (entries: any[]) => {
-    const result = await salaryActions.addBulkBonusEntries(entries)
-    if (result && !('error' in result) && result.entries) {
-      setBonusEntries(prev => [...prev, ...result.entries].sort((a: any, b: any) => a.entry_date.localeCompare(b.entry_date)))
-    }
-    return result
-  }, [])
-
-  const handleDeleteBonusEntry = useCallback(async (id: string) => {
-    const result = await salaryActions.deleteBonusEntry(id)
-    if (result && !('error' in result) && result.success) setBonusEntries(prev => prev.filter((e: any) => e.id !== id))
-    return result
-  }, [])
+  const handleAddBulkOtEntries = useCallback(async (entries: any[]) => applyChange(await salaryActions.addBulkOtEntries(entries), setOtEntries), [applyChange])
+  const handleDeleteOtEntry = useCallback(async (id: string) => applyChange(await salaryActions.deleteOtEntry(id), setOtEntries, id), [applyChange])
+  const handleAddBulkBonusEntries = useCallback(async (entries: any[]) => applyChange(await salaryActions.addBulkBonusEntries(entries), setBonusEntries), [applyChange])
+  const handleDeleteBonusEntry = useCallback(async (id: string) => applyChange(await salaryActions.deleteBonusEntry(id), setBonusEntries, id), [applyChange])
+  const handleAddTimeOff = useCallback(async (kind: TimeOffKind, entries: any[]) => applyChange(await salaryActions.addBulkTimeOffEntries(kind, entries), setTimeOff), [applyChange])
+  const handleDeleteTimeOff = useCallback(async (id: string) => applyChange(await salaryActions.deleteTimeOffEntry(id), setTimeOff, id), [applyChange])
 
   // Payslip actions
   const handleCreatePayslips = useCallback(async (m: number, y: number, workingDaysByWorker?: Record<string, number>) => {
@@ -116,7 +115,7 @@ export default function SalaryClient({
 
   const tabs: { key: Tab; label: string; count?: number }[] = [
     { key: 'workers', label: 'Workers', count: workers.filter((w: any) => w.is_active !== false).length },
-    { key: 'ot', label: 'Overtime', count: otEntries.length },
+    { key: 'ot', label: 'Overtime & leave', count: otEntries.length + timeOff.length },
     { key: 'bonus', label: 'Bonuses', count: bonusEntries.length },
     { key: 'payslips', label: 'Payslips', count: payslips.length },
   ]
@@ -186,16 +185,29 @@ export default function SalaryClient({
           <WorkersTab workers={workers} role={role} onCreateWorker={handleCreateWorker} onUpdateWorker={handleUpdateWorker} onDeleteWorker={handleDeleteWorker} />
         </div>
         <div hidden={activeTab !== 'ot'}>
-          <OtEntriesTab workers={workers} entries={otEntries} month={month} year={year} onAddBulkEntries={handleAddBulkOtEntries} onDeleteEntry={handleDeleteOtEntry} />
+          <OtEntriesTab
+            workers={workers}
+            entries={otEntries}
+            timeOff={timeOff}
+            month={month}
+            year={year}
+            onAddBulkEntries={handleAddBulkOtEntries}
+            onDeleteEntry={handleDeleteOtEntry}
+            onAddTimeOff={handleAddTimeOff}
+            onDeleteTimeOff={handleDeleteTimeOff}
+          />
         </div>
         <div hidden={activeTab !== 'bonus'}>
           <BonusEntriesTab workers={workers} entries={bonusEntries} month={month} year={year} onAddBulkEntries={handleAddBulkBonusEntries} onDeleteEntry={handleDeleteBonusEntry} />
         </div>
         <div hidden={activeTab !== 'payslips'}>
+          {/* Keyed so unsaved working-day changes don't carry into another month. */}
           <PayslipsTab
+            key={`${year}-${month}`}
             payslips={payslips}
             otEntries={otEntries}
             bonusEntries={bonusEntries}
+            timeOff={timeOff}
             workers={workers}
             month={month}
             year={year}

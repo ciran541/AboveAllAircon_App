@@ -9,6 +9,8 @@ import { EmptyState } from '@/components/ui/EmptyState'
 import { Input } from '@/components/ui/Field'
 import { Modal } from '@/components/ui/Modal'
 import { cn } from '@/components/ui/cn'
+import { STANDARD_WORKING_DAYS, formatHours, fullBasicOf } from '@/lib/payslip'
+import { formatDays } from '@/lib/timeOff'
 
 interface Payslip {
   id: string; worker_id: string; month: number; year: number
@@ -19,20 +21,21 @@ interface Payslip {
   signed_at: string | null; signature_data: string | null; created_at: string
   weekday_ot_hours?: number; weekday_ot_amount?: number
   sunday_ot_hours?: number; sunday_ot_multiplier?: number; sunday_ot_amount?: number
+  /** basic_salary is what's paid; this is the normal month. Empty on older payslips. */
+  full_basic_salary?: number | null; leave_days?: number; mc_days?: number
 }
 
 interface PayslipsTabProps {
   payslips: Payslip[]
   otEntries: any[]
   bonusEntries: any[]
+  timeOff: any[]
   workers: any[]
   month: number; year: number
   role: 'admin' | 'staff'
   onCreatePayslips: (month: number, year: number, workingDaysByWorker?: Record<string, number>) => Promise<any>
   onSignPayslip: (id: string, signatureData?: string) => Promise<any>
 }
-
-const DEFAULT_WORKING_DAYS = 26
 
 const MONTH_NAMES = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
@@ -56,6 +59,9 @@ function toPayslipData(p: Payslip): PayslipData {
     wpNumber: p.wp_number || '',
     bankAccount: p.bank_account || '',
     basicSalary: Number(p.basic_salary),
+    fullBasic: fullBasicOf(p),
+    leaveDays: Number(p.leave_days ?? 0),
+    mcDays: Number(p.mc_days ?? 0),
     workingDays: Number(p.working_days),
     otPerHour: Number(p.ot_per_hour),
     additional3hrOt: Number(p.additional_3hr_ot),
@@ -74,7 +80,7 @@ function toPayslipData(p: Payslip): PayslipData {
   }
 }
 
-const PayslipsTab = memo(function PayslipsTab({ payslips, otEntries, bonusEntries, workers, month, year, role, onCreatePayslips, onSignPayslip }: PayslipsTabProps) {
+const PayslipsTab = memo(function PayslipsTab({ payslips, otEntries, bonusEntries, timeOff, workers, month, year, role, onCreatePayslips, onSignPayslip }: PayslipsTabProps) {
   const [creating, setCreating] = useState(false)
   const [workingDaysOverrides, setWorkingDaysOverrides] = useState<Record<string, number>>({})
   const [showWorkingDaysPanel, setShowWorkingDaysPanel] = useState(false)
@@ -106,41 +112,35 @@ const PayslipsTab = memo(function PayslipsTab({ payslips, otEntries, bonusEntrie
 
   const activeWorkers = useMemo(() => workers.filter(w => w.is_active), [workers])
 
+  // Starts from what the payslips were made with, so recalculating keeps it.
   const workingDaysMap = useMemo(() => {
+    const saved = new Map(payslips.map(p => [p.worker_id, Number(p.working_days)]))
     const map: Record<string, number> = {}
-    for (const w of activeWorkers) map[w.id] = workingDaysOverrides[w.id] ?? DEFAULT_WORKING_DAYS
+    for (const w of activeWorkers) map[w.id] = workingDaysOverrides[w.id] ?? saved.get(w.id) ?? STANDARD_WORKING_DAYS
     return map
-  }, [activeWorkers, workingDaysOverrides])
+  }, [activeWorkers, workingDaysOverrides, payslips])
 
   const workingDaysAdjustedCount = useMemo(
-    () => activeWorkers.filter(w => (workingDaysOverrides[w.id] ?? DEFAULT_WORKING_DAYS) !== DEFAULT_WORKING_DAYS).length,
-    [activeWorkers, workingDaysOverrides]
+    () => activeWorkers.filter(w => workingDaysMap[w.id] !== STANDARD_WORKING_DAYS).length,
+    [activeWorkers, workingDaysMap]
   )
 
-  // Check if payslips are stale (live OT/Bonus sums don't match snapshot)
+  // Entries normally update unsigned payslips by themselves; this catches any that didn't.
   const isStale = useMemo(() => {
-    if (!hasPayslips) return false
-    
-    // Sum current entries
-    const liveOt: Record<string, number> = {}
-    otEntries.forEach(e => liveOt[e.worker_id] = (liveOt[e.worker_id] ?? 0) + Number(e.hours))
-    
-    const liveBonus: Record<string, number> = {}
-    bonusEntries.forEach(e => liveBonus[e.worker_id] = (liveBonus[e.worker_id] ?? 0) + Number(e.amount))
-
-    // Compare with unsigned payslips
+    const sum = (rows: any[], field: string) => rows.reduce((s, e) => s + Number(e[field]), 0)
     return payslips.some(p => {
       if (p.signed_at) return false // Ignore signed
-      const currentOt = liveOt[p.worker_id] ?? 0
-      const currentBonus = liveBonus[p.worker_id] ?? 0
-      
-      // Basic check (rounding to 2 decimals)
-      const otMatch = Math.abs(currentOt - Number(p.additional_ot)) < 0.01
-      const bonusMatch = Math.abs(currentBonus - Number(p.total_bonus || 0)) < 0.01
-      
-      return !otMatch || !bonusMatch
+      const own = (rows: any[]) => rows.filter(e => e.worker_id === p.worker_id)
+      const off = own(timeOff)
+      const differs = (live: number, saved: number | undefined) => Math.abs(live - Number(saved ?? 0)) >= 0.01
+      return (
+        differs(sum(own(otEntries), 'hours'), p.additional_ot) ||
+        differs(sum(own(bonusEntries), 'amount'), p.total_bonus) ||
+        differs(sum(off.filter(e => e.kind === 'leave'), 'days'), p.leave_days) ||
+        differs(sum(off.filter(e => e.kind === 'mc'), 'days'), p.mc_days)
+      )
     })
-  }, [payslips, otEntries, bonusEntries, hasPayslips])
+  }, [payslips, otEntries, bonusEntries, timeOff])
 
   async function createPayslips() {
     setConfirmCreate(false)
@@ -170,8 +170,8 @@ const PayslipsTab = memo(function PayslipsTab({ payslips, otEntries, bonusEntrie
 
   const unsigned = payslips.filter(p => !p.signed_at).length
   const monthLabel = `${MONTH_NAMES[month]} ${year}`
-  const th = 'px-3 py-2.5 font-medium whitespace-nowrap'
-  const num = 'px-3 py-3 text-right text-[13px] tabular-nums whitespace-nowrap'
+  const th = 'px-2 min-[1500px]:px-3 py-2.5 font-medium whitespace-nowrap'
+  const num = 'px-2 min-[1500px]:px-3 py-3 text-right text-[13px] tabular-nums whitespace-nowrap'
 
   return (
     <>
@@ -201,11 +201,11 @@ const PayslipsTab = memo(function PayslipsTab({ payslips, otEntries, bonusEntrie
             <div>
               <h3 className="text-sm font-semibold text-ink">Working days this month</h3>
               <p className="mt-0.5 text-[13px] text-ink-muted">
-                Normally {DEFAULT_WORKING_DAYS}. Lower it for anyone who took leave; their basic salary and overtime rate are adjusted to match.
+                Normally {STANDARD_WORKING_DAYS}. Only lower it for someone who joined or left partway through the month. Don’t lower it for leave or MC: add those in Overtime &amp; leave, or the days are taken off twice.
               </p>
             </div>
             {workingDaysAdjustedCount > 0 && (
-              <Button size="sm" variant="ghost" onClick={() => setWorkingDaysOverrides({})} className="text-brand">Reset all to {DEFAULT_WORKING_DAYS}</Button>
+              <Button size="sm" variant="ghost" onClick={() => setWorkingDaysOverrides(Object.fromEntries(activeWorkers.map(w => [w.id, STANDARD_WORKING_DAYS])))} className="text-brand">Reset all to {STANDARD_WORKING_DAYS}</Button>
             )}
           </div>
           {activeWorkers.length === 0 ? (
@@ -220,7 +220,7 @@ const PayslipsTab = memo(function PayslipsTab({ payslips, otEntries, bonusEntrie
                     value={workingDaysMap[w.id]}
                     onChange={e => {
                       const val = parseInt(e.target.value)
-                      setWorkingDaysOverrides(prev => ({ ...prev, [w.id]: isNaN(val) ? DEFAULT_WORKING_DAYS : val }))
+                      setWorkingDaysOverrides(prev => ({ ...prev, [w.id]: isNaN(val) ? STANDARD_WORKING_DAYS : val }))
                     }}
                     className="h-8 w-16 text-center"
                   />
@@ -233,7 +233,7 @@ const PayslipsTab = memo(function PayslipsTab({ payslips, otEntries, bonusEntrie
 
       {isStale && isAdmin && (
         <p className="mb-4 rounded-xl border border-warn/25 bg-warn-soft px-5 py-3 text-[13px] text-warn">
-          <strong className="font-semibold">These payslips are out of date.</strong> Overtime or bonuses changed after they were made. Recalculate to bring them up to date.
+          <strong className="font-semibold">These payslips are out of date.</strong> Overtime, bonuses, leave or MC changed after they were made. Recalculate to bring them up to date.
         </p>
       )}
 
@@ -242,14 +242,14 @@ const PayslipsTab = memo(function PayslipsTab({ payslips, otEntries, bonusEntrie
       {!hasPayslips ? (
         <Card>
           <EmptyState title={`No payslips for ${monthLabel} yet`}>
-            {isAdmin ? 'Log overtime and bonuses first, then make payslips for everyone at once.' : 'They haven’t been made for this month yet.'}
+            {isAdmin ? 'Add overtime, leave, MC and bonuses first, then make payslips for everyone at once.' : 'They haven’t been made for this month yet.'}
           </EmptyState>
         </Card>
       ) : (
         <>
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             {[
-              { label: 'Basic', value: totalBasic },
+              { label: 'Finalised basic', value: totalBasic },
               { label: 'Overtime', value: totalOtAmt },
               { label: 'Bonuses', value: totalBonus },
               { label: 'Total to pay', value: totalSalary, strong: true },
@@ -262,11 +262,14 @@ const PayslipsTab = memo(function PayslipsTab({ payslips, otEntries, bonusEntrie
           </div>
 
           <Card className="overflow-x-auto">
-            <table className="w-full min-w-[980px] border-collapse text-left">
+            <table className="w-full min-w-[1070px] border-collapse text-left">
               <thead className="bg-canvas/70 text-xs text-ink-muted">
                 <tr>
-                  <th className={cn(th, 'pl-5')}>Worker</th>
+                  <th className={cn(th, 'pl-5 min-[1500px]:pl-5')}>Worker</th>
                   <th className={cn(th, 'text-right')}>Basic</th>
+                  <th className={cn(th, 'text-right')}>Leave days</th>
+                  <th className={cn(th, 'text-right')}>MC days</th>
+                  <th className={cn(th, 'text-right')}>Finalised basic</th>
                   <th className={cn(th, 'text-right')}>OT rate</th>
                   <th className={cn(th, 'text-right')}>3-hr OT</th>
                   <th className={cn(th, 'text-right')}>Extra OT</th>
@@ -274,22 +277,31 @@ const PayslipsTab = memo(function PayslipsTab({ payslips, otEntries, bonusEntrie
                   <th className={cn(th, 'text-right')}>OT pay</th>
                   <th className={cn(th, 'text-right')}>Bonus</th>
                   <th className={cn(th, 'text-right')}>Total</th>
-                  <th className={cn(th, 'pr-5')}>Signature</th>
+                  <th className={cn(th, 'pr-5 min-[1500px]:pr-5')}>Signature</th>
                 </tr>
               </thead>
               <tbody>
                 {payslips.map(p => {
                   const sundayHours = Number(p.sunday_ot_hours || 0)
                   const bonus = Number(p.total_bonus || 0)
+                  const leave = Number(p.leave_days ?? 0)
+                  const mc = Number(p.mc_days ?? 0)
+                  const workingDays = Number(p.working_days)
                   return (
                     <tr key={p.id} className="border-t border-line/70 hover:bg-canvas/60">
                       <td className="py-3 pr-3 pl-5">
                         <p className="text-sm font-medium text-ink">{p.worker_name}</p>
                         {p.wp_number && <p className="font-mono text-xs text-ink-muted">{p.wp_number}</p>}
                       </td>
-                      <td className={cn(num, 'text-ink')}>{formatCurrency(p.basic_salary)}</td>
+                      <td className={cn(num, 'text-ink-muted')}>{formatCurrency(fullBasicOf(p))}</td>
+                      <td className={cn(num, leave > 0 ? 'font-medium text-brand' : 'text-ink-muted')}>{leave > 0 ? formatDays(leave) : '–'}</td>
+                      <td className={cn(num, mc > 0 ? 'font-medium text-bad' : 'text-ink-muted')}>{mc > 0 ? formatDays(mc) : '–'}</td>
+                      <td className={cn(num, 'font-medium text-ink')}>
+                        {formatCurrency(p.basic_salary)}
+                        {workingDays !== STANDARD_WORKING_DAYS && <span className="block text-[11px] font-normal text-warn">{workingDays} working days</span>}
+                      </td>
                       <td className={cn(num, 'text-ink-muted')}>{formatCurrency(p.ot_per_hour)}</td>
-                      <td className={cn(num, 'text-ink-muted')}>{Number(p.additional_3hr_ot).toFixed(0)}h</td>
+                      <td className={cn(num, 'text-ink-muted')}>{formatHours(Number(p.additional_3hr_ot))}</td>
                       <td className={cn(num, Number(p.additional_ot) > 0 ? 'text-ink' : 'text-ink-muted')}>
                         {Number(p.additional_ot).toFixed(1)}h
                         {sundayHours > 0 && (
@@ -345,7 +357,7 @@ const PayslipsTab = memo(function PayslipsTab({ payslips, otEntries, bonusEntrie
         onClose={() => setConfirmCreate(false)}
         size="sm"
         title={`${hasPayslips ? 'Recalculate' : 'Make'} payslips for ${monthLabel}?`}
-        description="Signed payslips stay exactly as they are. Unsigned ones are worked out again from the latest overtime, bonuses and working days."
+        description="Signed payslips stay exactly as they are. Unsigned ones are worked out again from the latest overtime, bonuses, leave, MC and working days."
         footer={
           <>
             <Button onClick={() => setConfirmCreate(false)}>Cancel</Button>

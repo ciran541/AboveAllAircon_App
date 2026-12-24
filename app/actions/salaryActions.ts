@@ -2,6 +2,7 @@
 
 import * as SalaryService from "@/app/services/salaryService";
 import { getAuthUser } from "@/lib/auth";
+import type { TimeOffKind } from "@/lib/timeOff";
 
 // ── Workers ───────────────────────────────────────────────────────────────────
 
@@ -104,6 +105,28 @@ export async function addBulkBonusEntries(entries: Array<{
 
 export async function deleteBonusEntry(id: string) {
   return SalaryService.deleteBonusEntry(id);
+}
+
+// ── Leave and MC ──────────────────────────────────────────────────────────────
+
+export async function getTimeOffEntries(month: number, year: number) {
+  await getAuthUser();
+  return SalaryService.getTimeOffEntries(month, year);
+}
+
+export async function addBulkTimeOffEntries(kind: TimeOffKind, entries: Array<{
+  worker_id: string;
+  entry_date: string;
+  days: number;
+  notes?: string;
+}>) {
+  const user = await getAuthUser();
+  return SalaryService.addBulkTimeOffEntries(kind, entries, user.id);
+}
+
+export async function deleteTimeOffEntry(id: string) {
+  await getAuthUser();
+  return SalaryService.deleteTimeOffEntry(id);
 }
 
 // ── Payslips ──────────────────────────────────────────────────────────────────

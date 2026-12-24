@@ -1,5 +1,7 @@
 import React from 'react';
 import { Page, Text, View, Document, StyleSheet, Image } from '@react-pdf/renderer';
+import { DAILY_OT_HOURS, STANDARD_WORKING_DAYS, formatHours } from '@/lib/payslip';
+import { formatDays } from '@/lib/timeOff';
 
 const BLUE = '#7bc7fb';
 const BLACK = '#000000';
@@ -166,7 +168,12 @@ export interface PayslipData {
   workerName: string;
   wpNumber: string;
   bankAccount: string;
+  /** The basic actually paid, after any leave. */
   basicSalary: number;
+  /** The normal monthly basic. */
+  fullBasic: number;
+  leaveDays: number;
+  mcDays: number;
   workingDays: number;
   otPerHour: number;
   additional3hrOt: number;
@@ -188,7 +195,18 @@ const formatCurrency = (n: number) => `S$${n.toFixed(2)}`;
 
 const PayslipPDF: React.FC<{ data: PayslipData }> = ({ data }) => {
   const hasSundayBreakdown = Boolean(data.sundayOtHours && data.sundayOtHours > 0);
-  const sundayRate = (data.basicSalary / (data.workingDays || 26) / 8) * (data.sundayOtMultiplier || 1.5);
+  const sundayRate = (data.fullBasic / STANDARD_WORKING_DAYS / 8) * (data.sundayOtMultiplier || 1.5);
+
+  const builtInHours = formatHours(data.additional3hrOt).slice(0, -1);
+  const daysNotEmployed = Math.max(0, STANDARD_WORKING_DAYS - data.workingDays);
+  const deductedDays = [
+    daysNotEmployed > 0 && `${formatDays(daysNotEmployed)} not worked`,
+    `${formatDays(data.leaveDays)} leave`,
+  ].filter(Boolean).join(' + ');
+  const daysOff = [
+    data.leaveDays > 0 && `${formatDays(data.leaveDays)} leave`,
+    data.mcDays > 0 && `${formatDays(data.mcDays)} MC`,
+  ].filter(Boolean).join(' + ');
 
   return (
     <Document>
@@ -240,8 +258,21 @@ const PayslipPDF: React.FC<{ data: PayslipData }> = ({ data }) => {
 
             <View style={styles.tableRow}>
               <Text style={styles.tableCellDesc}>Basic Salary</Text>
-              <Text style={styles.tableCellValue}>{formatCurrency(data.basicSalary)}</Text>
+              <Text style={styles.tableCellValue}>{formatCurrency(data.leaveDays > 0 ? data.fullBasic : data.basicSalary)}</Text>
             </View>
+
+            {data.leaveDays > 0 && (
+              <>
+                <View style={styles.tableRow}>
+                  <Text style={styles.tableCellDesc}>Less: {deductedDays} (of {STANDARD_WORKING_DAYS} working days)</Text>
+                  <Text style={styles.tableCellValue}>-{formatCurrency(data.fullBasic - data.basicSalary)}</Text>
+                </View>
+                <View style={styles.tableRow}>
+                  <Text style={[styles.tableCellDesc, styles.bold]}>Finalised Basic</Text>
+                  <Text style={[styles.tableCellValue, styles.bold]}>{formatCurrency(data.basicSalary)}</Text>
+                </View>
+              </>
+            )}
 
             <View style={styles.tableRow}>
               <Text style={styles.tableCellDesc}>
@@ -249,15 +280,20 @@ const PayslipPDF: React.FC<{ data: PayslipData }> = ({ data }) => {
                 {'\n'}
                 {hasSundayBreakdown ? (
                   <Text style={{ fontSize: 9, color: '#64748b' }}>
-                    • Built-in: {data.additional3hrOt.toFixed(0)} hrs @ {formatCurrency(data.otPerHour)}/hr
+                    • Built-in: {builtInHours} hrs @ {formatCurrency(data.otPerHour)}/hr
                     {'\n'}• Weekday OT: {(data.weekdayOtHours ?? 0).toFixed(1)} hrs @ {formatCurrency(data.otPerHour)}/hr (1.5×)
                     {'\n'}• Sunday OT: {data.sundayOtHours?.toFixed(1)} hrs @ {formatCurrency(sundayRate)}/hr ({data.sundayOtMultiplier ?? 1.5}×)
                   </Text>
                 ) : (
                   <Text style={{ fontSize: 9, color: '#64748b' }}>
-                    Includes: Default ({data.additional3hrOt.toFixed(0)} hrs) + Additional ({data.additionalOt.toFixed(1)} hrs) @ {formatCurrency(data.otPerHour)}/hr
+                    Includes: Default ({builtInHours} hrs) + Additional ({data.additionalOt.toFixed(1)} hrs) @ {formatCurrency(data.otPerHour)}/hr
                   </Text>
                 )}
+                {daysOff ? (
+                  <Text style={{ fontSize: 9, color: '#64748b' }}>
+                    {'\n'}{hasSundayBreakdown ? 'Built-in' : 'Default'} hours are after taking off {DAILY_OT_HOURS} a day for {daysOff}
+                  </Text>
+                ) : null}
               </Text>
               <Text style={styles.tableCellValue}>{formatCurrency(data.totalOtAmount)}</Text>
             </View>

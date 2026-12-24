@@ -33,6 +33,19 @@ export type Release = {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-24-leave-mc",
+    title: "New: leave and MC days",
+    intro: "On the Salary page, open Overtime & leave and click \"Add leave days\" or \"Add MC days\". Pay is worked out for you, and payslips that aren't signed yet update on their own.",
+    roles: ["admin", "staff"],
+    steps: [
+      {
+        title: "New: leave and MC days",
+        body: "On the Salary page, open Overtime & leave and click \"Add leave days\" or \"Add MC days\". Pay is worked out for you, and payslips that aren't signed yet update on their own.",
+        page: "/dashboard/salary",
+      },
+    ],
+  },
+  {
     id: "2026-12-17-deposit-invoice",
     title: "New: deposit-only invoices",
     intro: "Open a job, click Invoice and choose Letswork under Payment Company Selection. It asks for the deposit only and says Pending. When the money arrives, click \"Mark as received\".",

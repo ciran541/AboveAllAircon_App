@@ -1,12 +1,11 @@
 'use client'
 
 import { memo, useMemo } from 'react'
-import WorkerEntries, { type EntriesCopy, type EntryWorker, type NewEntry } from './WorkerEntries'
+import WorkerEntries, { type EntriesCopy, type EntryKind, type EntryWorker, type NewEntry } from './WorkerEntries'
 
 interface BonusEntry { id: string; worker_id: string; entry_date: string; amount: number; notes: string; created_by: string }
 
 const COPY: EntriesCopy = {
-  title: 'Bonuses',
   addLabel: 'Add bonus',
   addButtonId: 'add-bonus-btn',
   modalTitle: 'Add bonuses',
@@ -29,20 +28,15 @@ const BonusEntriesTab = memo(function BonusEntriesTab({ workers, entries, month,
   onAddBulkEntries: (entries: Array<{ worker_id: string; entry_date: string; amount: number; notes?: string }>) => Promise<any>
   onDeleteEntry: (id: string) => Promise<any>
 }) {
-  const rows = useMemo(() => entries.map(e => ({ ...e, value: Number(e.amount) })), [entries])
-  return (
-    <WorkerEntries
-      workers={workers}
-      entries={rows}
-      month={month}
-      year={year}
-      copy={COPY}
-      step="0.01"
-      format={formatCurrency}
-      onAdd={(list: NewEntry[]) => onAddBulkEntries(list.map(({ value, ...rest }) => ({ ...rest, amount: value })))}
-      onDelete={onDeleteEntry}
-    />
-  )
+  const kinds = useMemo<EntryKind[]>(() => [{
+    copy: COPY,
+    entries: entries.map(e => ({ ...e, value: Number(e.amount) })),
+    step: '0.01',
+    format: formatCurrency,
+    onAdd: (list: NewEntry[]) => onAddBulkEntries(list.map(({ value, ...rest }) => ({ ...rest, amount: value }))),
+    onDelete: onDeleteEntry,
+  }], [entries, onAddBulkEntries, onDeleteEntry])
+  return <WorkerEntries title="Bonuses" workers={workers} month={month} year={year} kinds={kinds} />
 })
 
 export default BonusEntriesTab

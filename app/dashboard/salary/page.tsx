@@ -1,6 +1,6 @@
-import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getAuthUser } from '@/lib/auth'
+import { getTimeOffEntries } from '@/app/services/salaryService'
 import SalaryClient from './SalaryClient'
 
 export const dynamic = 'force-dynamic'
@@ -26,11 +26,13 @@ export default async function SalaryPage() {
     { data: payslips },
     { data: otEntries },
     { data: bonusEntries },
+    { entries: timeOffEntries },
   ] = await Promise.all([
     supabase.from('workers').select('*').eq('is_active', true).order('name'),
     supabase.from('salary_payslips').select('*').eq('month', currentMonth).eq('year', currentYear).order('worker_name'),
     supabase.from('ot_entries').select('*').gte('entry_date', startDate).lt('entry_date', endDate).order('entry_date'),
     supabase.from('bonus_entries').select('*').gte('entry_date', startDate).lt('entry_date', endDate).order('entry_date'),
+    getTimeOffEntries(currentMonth, currentYear),
   ])
 
   return (
@@ -41,6 +43,7 @@ export default async function SalaryPage() {
       initialPayslips={payslips ?? []}
       initialOtEntries={otEntries ?? []}
       initialBonusEntries={bonusEntries ?? []}
+      initialTimeOff={timeOffEntries}
       initialMonth={currentMonth}
       initialYear={currentYear}
     />
