@@ -2,149 +2,77 @@
 
 import * as SalaryService from "@/app/services/salaryService";
 import { getAuthUser } from "@/lib/auth";
-import type { TimeOffKind } from "@/lib/timeOff";
 
-// ── Workers ───────────────────────────────────────────────────────────────────
+const NOT_ALLOWED = { error: "Only an admin can do this." };
 
-export async function getWorkers() {
-  return SalaryService.getWorkers();
-}
-
-export async function createWorker(data: {
-  name: string;
-  wp_number?: string;
-  basic_salary: number;
-  bank_account?: string;
-  fin_no?: string;
-  levy?: number;
-  sunday_ot_multiplier?: number;
-}) {
+/** Runs for admins only. */
+async function asAdmin<T>(run: () => Promise<T>): Promise<T | typeof NOT_ALLOWED> {
   const user = await getAuthUser();
-  if (user.role !== "admin") return { error: "Unauthorized" };
-  return SalaryService.createWorker(data);
+  return user.role === "admin" ? run() : NOT_ALLOWED;
 }
 
-export async function updateWorker(
-  id: string,
-  updates: Partial<{
-    name: string;
-    wp_number: string;
-    basic_salary: number;
-    bank_account: string;
-    fin_no: string;
-    levy: number;
-    sunday_ot_multiplier: number;
-  }>
-) {
-  const user = await getAuthUser();
-  if (user.role !== "admin") return { error: "Unauthorized" };
-  return SalaryService.updateWorker(id, updates);
-}
+// ── Reading ───────────────────────────────────────────────────────────────────
 
-export async function deleteWorker(id: string) {
-  const user = await getAuthUser();
-  if (user.role !== "admin") return { error: "Unauthorized" };
-  return SalaryService.deleteWorker(id);
-}
-
-// ── OT Entries ────────────────────────────────────────────────────────────────
-
-export async function getOtEntries(month: number, year: number) {
-  return SalaryService.getOtEntries(month, year);
-}
-
-export async function addOtEntry(entry: {
-  worker_id: string;
-  entry_date: string;
-  hours: number;
-  notes?: string;
-}) {
-  const user = await getAuthUser();
-  return SalaryService.addOtEntry(entry, user.id);
-}
-
-export async function addBulkOtEntries(entries: Array<{
-  worker_id: string;
-  entry_date: string;
-  hours: number;
-  notes?: string;
-}>) {
-  const user = await getAuthUser();
-  return SalaryService.addBulkOtEntries(entries, user.id);
-}
-
-export async function deleteOtEntry(id: string) {
-  return SalaryService.deleteOtEntry(id);
-}
-
-// ── Bonus Entries ─────────────────────────────────────────────────────────────
-
-export async function getBonusEntries(month: number, year: number) {
-  return SalaryService.getBonusEntries(month, year);
-}
-
-export async function addBonusEntry(entry: {
-  worker_id: string;
-  entry_date: string;
-  amount: number;
-  notes?: string;
-}) {
-  const user = await getAuthUser();
-  return SalaryService.addBonusEntry(entry, user.id);
-}
-
-export async function addBulkBonusEntries(entries: Array<{
-  worker_id: string;
-  entry_date: string;
-  amount: number;
-  notes?: string;
-}>) {
-  const user = await getAuthUser();
-  return SalaryService.addBulkBonusEntries(entries, user.id);
-}
-
-export async function deleteBonusEntry(id: string) {
-  return SalaryService.deleteBonusEntry(id);
-}
-
-// ── Leave and MC ──────────────────────────────────────────────────────────────
-
-export async function getTimeOffEntries(month: number, year: number) {
+export async function getPayrollMonth(month: number, year: number) {
   await getAuthUser();
-  return SalaryService.getTimeOffEntries(month, year);
+  return SalaryService.getPayrollMonth(month, year);
 }
 
-export async function addBulkTimeOffEntries(kind: TimeOffKind, entries: Array<{
-  worker_id: string;
-  entry_date: string;
-  days: number;
-  notes?: string;
-}>) {
-  const user = await getAuthUser();
-  return SalaryService.addBulkTimeOffEntries(kind, entries, user.id);
-}
-
-export async function deleteTimeOffEntry(id: string) {
+export async function getTimeOffYear(year: number) {
   await getAuthUser();
-  return SalaryService.deleteTimeOffEntry(id);
+  return SalaryService.getTimeOffYear(year);
+}
+
+// ── Time, bonuses and deductions ──────────────────────────────────────────────
+
+export async function saveDays(days: SalaryService.DayChange[]) {
+  await getAuthUser();
+  return SalaryService.saveDays(days);
+}
+
+export async function addPayItems(kind: SalaryService.PayItemKind, items: { worker_id: string; amount: number }[], date: string, notes: string) {
+  const user = await getAuthUser();
+  if (user.role !== "admin") return NOT_ALLOWED;
+  return SalaryService.addPayItems(kind, items, date, notes, user.id);
+}
+
+export async function deletePayItem(kind: SalaryService.PayItemKind, id: string) {
+  return asAdmin(() => SalaryService.deletePayItem(kind, id));
 }
 
 // ── Payslips ──────────────────────────────────────────────────────────────────
 
-export async function getPayslips(month: number, year: number) {
-  return SalaryService.getPayslips(month, year);
+export async function approvePayslips(month: number, year: number, seen: { worker_id: string; total: number }[]) {
+  return asAdmin(() => SalaryService.approvePayslips(month, year, seen));
 }
 
-export async function createMonthlyPayslips(
-  month: number,
-  year: number,
-  workingDaysByWorker?: Record<string, number>
-) {
-  const user = await getAuthUser();
-  if (user.role !== "admin") return { error: "Unauthorized" };
-  return SalaryService.createMonthlyPayslips(month, year, workingDaysByWorker);
+export async function setWorkingDays(workerId: string, month: number, year: number, days: number) {
+  return asAdmin(() => SalaryService.setWorkingDays(workerId, month, year, days));
 }
 
-export async function signPayslip(payslipId: string, signatureData?: string) {
-  return SalaryService.signPayslip(payslipId, signatureData);
+export async function setPaid(ids: string[], paidOn: string | null) {
+  return asAdmin(() => SalaryService.setPaid(ids, paidOn));
+}
+
+export async function signPayslip(id: string, signatureData: string) {
+  await getAuthUser();
+  return SalaryService.signPayslip(id, signatureData);
+}
+
+export async function reopenPayslip(id: string, reason: string) {
+  return asAdmin(() => SalaryService.reopenPayslip(id, reason));
+}
+
+// ── Workers ───────────────────────────────────────────────────────────────────
+
+export async function createWorker(details: SalaryService.WorkerDetails, pay: SalaryService.WorkerPay) {
+  return asAdmin(() => SalaryService.createWorker(details, pay));
+}
+
+export async function updateWorker(id: string, details: SalaryService.WorkerDetails, pay?: SalaryService.WorkerPay & { fromMonth: string }) {
+  return asAdmin(() => SalaryService.updateWorker(id, details, pay));
+}
+
+export async function setWorkerActive(id: string, active: boolean) {
+  return asAdmin(() => SalaryService.setWorkerActive(id, active));
 }

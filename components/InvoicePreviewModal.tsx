@@ -100,7 +100,7 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
     quotedAmount: defaultQuoted,
     depositCollected: defaultDeposit,
     balance: defaultBalance,
-    jobDateStr: job?.job_date ? new Date(job.job_date).toLocaleDateString('en-GB') : 'TBD',
+    jobDateStr: job?.job_date ? new Date(job.job_date).toLocaleDateString('en-GB') : '',
     isQuotation,
     cvRedeemed: Boolean(job?.cv_redeemed),
     cvAmount: Number(job?.cv_amount || 300),
@@ -413,8 +413,9 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
                 </div>
                 {!isQuotation && (
                   <div>
-                    <label style={labelStyle}>Job Date</label>
-                    <input name="jobDateStr" value={data.jobDateStr} onChange={handleChange} style={inputStyle} />
+                    <label style={labelStyle} htmlFor="invoice-job-date">Installation date</label>
+                    <input id="invoice-job-date" name="jobDateStr" value={data.jobDateStr} onChange={handleChange} style={inputStyle} />
+                    {!isReceipt && <p className="mt-1 text-xs text-ink-muted">Leave it empty to keep it off the invoice.</p>}
                   </div>
                 )}
               </div>

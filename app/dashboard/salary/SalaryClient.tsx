@@ -1,131 +1,76 @@
 'use client'
 
-import { useState, useCallback, type Dispatch, type SetStateAction } from 'react'
-import WorkersTab from './WorkersTab'
-import OtEntriesTab from './OtEntriesTab'
-import BonusEntriesTab from './BonusEntriesTab'
-import PayslipsTab from './PayslipsTab'
-import * as salaryActions from '@/app/actions/salaryActions'
+/**
+ * The Salary page, split by job rather than by kind of record:
+ *   Payroll       the admin checks, approves and pays the month
+ *   Time & leave  the supervisor logs overtime, leave and MC
+ *   Workers       who's on the payroll and what they earn
+ */
+
+import { useCallback, useRef, useState } from 'react'
+import { getPayrollMonth } from '@/app/actions/salaryActions'
+import type { PayrollMonthResult } from '@/app/services/salaryService'
 import { Button, Spinner } from '@/components/ui/Button'
+import { Card } from '@/components/ui/Card'
+import { EmptyState } from '@/components/ui/EmptyState'
 import { Select } from '@/components/ui/Field'
 import { cn } from '@/components/ui/cn'
-import type { TimeOffKind } from '@/lib/timeOff'
+import { monthKey } from '@/lib/payslip'
+import PayrollTab from './PayrollTab'
+import TimeTab from './TimeTab'
+import WorkersTab from './WorkersTab'
+import { MONTHS, monthName, rememberTab, type Tab } from './shared'
 
-interface SalaryClientProps {
-  role: 'admin' | 'staff'
-  userId: string
-  initialWorkers: any[]
-  initialPayslips: any[]
-  initialOtEntries: any[]
-  initialBonusEntries: any[]
-  initialTimeOff: any[]
-  initialMonth: number
-  initialYear: number
+const TAB_LABEL: Record<Tab, string> = { payroll: 'Payroll', time: 'Time & leave', workers: 'Workers' }
+const TAB_HINT: Record<Tab, string> = {
+  payroll: 'Check, approve and pay the team',
+  time: 'Log overtime, leave and MC',
+  workers: 'Who’s on the payroll and what they earn',
 }
 
-const MONTH_NAMES = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+export default function SalaryClient({ isAdmin, today, initialTab, initial, ...start }: {
+  isAdmin: boolean
+  today: string
+  month: number
+  year: number
+  initialTab: Tab
+  initial: PayrollMonthResult
+}) {
+  const [tab, setTab] = useState(initialTab)
+  const [data, setData] = useState(initial)
+  const [{ month, year }, setPeriod] = useState({ month: start.month, year: start.year })
+  const [loading, setLoading] = useState(false)
+  // Only the latest request may land: months can be clicked faster than they load.
+  const latest = useRef(0)
 
-type Tab = 'workers' | 'ot' | 'bonus' | 'payslips'
+  const load = useCallback(async (m: number, y: number) => {
+    const request = ++latest.current
+    const result = await getPayrollMonth(m, y).catch(() => ({ error: 'Couldn’t reach the server. Check your connection.' }))
+    if (request !== latest.current) return
+    setData(result)
+    setLoading(false)
+  }, [])
 
-export default function SalaryClient({
-  role, initialWorkers, initialPayslips, initialOtEntries, initialBonusEntries, initialTimeOff, initialMonth, initialYear,
-}: SalaryClientProps) {
-  const [activeTab, setActiveTab] = useState<Tab>(role === 'staff' ? 'ot' : 'workers')
-  const [workers, setWorkers] = useState(initialWorkers)
-  const [payslips, setPayslips] = useState(initialPayslips)
-  const [otEntries, setOtEntries] = useState(initialOtEntries)
-  const [bonusEntries, setBonusEntries] = useState(initialBonusEntries)
-  const [timeOff, setTimeOff] = useState(initialTimeOff)
-  const [month, setMonth] = useState(initialMonth)
-  const [year, setYear] = useState(initialYear)
-  const [isMonthLoading, setIsMonthLoading] = useState(false)
+  const reload = useCallback(() => load(month, year), [load, month, year])
 
-  // Refresh data when month/year changes
-  async function changeMonthYear(m: number, y: number) {
-    setMonth(m); setYear(y)
-    setIsMonthLoading(true)
-    const [payRes, otRes, bonusRes, timeOffRes] = await Promise.all([
-      salaryActions.getPayslips(m, y),
-      salaryActions.getOtEntries(m, y),
-      salaryActions.getBonusEntries(m, y),
-      salaryActions.getTimeOffEntries(m, y),
-    ])
-    setPayslips(!('error' in payRes) ? payRes.payslips ?? [] : [])
-    setOtEntries(!('error' in otRes) ? otRes.entries ?? [] : [])
-    setBonusEntries(!('error' in bonusRes) ? bonusRes.entries ?? [] : [])
-    setTimeOff(!('error' in timeOffRes) ? timeOffRes.entries ?? [] : [])
-    setIsMonthLoading(false)
+  function goTo(m: number, y: number) {
+    setPeriod({ month: m, year: y })
+    setLoading(true)
+    window.history.replaceState(null, '', `?month=${monthKey(m, y)}`)
+    void load(m, y)
+  }
+  const step = (by: number) => {
+    const d = new Date(year, month - 1 + by, 1)
+    goTo(d.getMonth() + 1, d.getFullYear())
+  }
+  function openTab(next: Tab) {
+    setTab(next)
+    rememberTab(next)
   }
 
-  // Worker actions
-  const handleCreateWorker = useCallback(async (data: any) => {
-    const result = await salaryActions.createWorker(data)
-    if (result && !('error' in result) && result.worker) setWorkers(prev => [...prev, result.worker].sort((a, b) => a.name.localeCompare(b.name)))
-    return result
-  }, [])
-
-  const handleUpdateWorker = useCallback(async (id: string, data: any) => {
-    const result = await salaryActions.updateWorker(id, data)
-    if (result && !('error' in result) && result.worker) setWorkers(prev => prev.map(w => w.id === id ? result.worker : w))
-    return result
-  }, [])
-
-  const handleDeleteWorker = useCallback(async (id: string) => {
-    const result = await salaryActions.deleteWorker(id)
-    if (result && !('error' in result) && result.success) setWorkers(prev => prev.filter(w => w.id !== id))
-    return result
-  }, [])
-
-  /**
-   * After entries are added or removed: updates the list on screen, and swaps
-   * in any unsigned payslips the server recalculated.
-   */
-  const applyChange = useCallback((result: any, setList: Dispatch<SetStateAction<any[]>>, removedId?: string) => {
-    if (!result || result.error) return result
-    if (removedId) setList(prev => prev.filter(e => e.id !== removedId))
-    else {
-      // Entries dated in another month are saved, but don't belong on this screen.
-      const shown = (result.entries ?? []).filter((e: any) => e.entry_date.startsWith(`${year}-${String(month).padStart(2, '0')}`))
-      setList(prev => [...prev, ...shown].sort((a, b) => a.entry_date.localeCompare(b.entry_date)))
-    }
-    const updated = new Map((result.payslips ?? []).map((p: any) => [p.id, p]))
-    if (updated.size) setPayslips(prev => prev.map(p => updated.get(p.id) ?? p))
-    return result
-  }, [month, year])
-
-  const handleAddBulkOtEntries = useCallback(async (entries: any[]) => applyChange(await salaryActions.addBulkOtEntries(entries), setOtEntries), [applyChange])
-  const handleDeleteOtEntry = useCallback(async (id: string) => applyChange(await salaryActions.deleteOtEntry(id), setOtEntries, id), [applyChange])
-  const handleAddBulkBonusEntries = useCallback(async (entries: any[]) => applyChange(await salaryActions.addBulkBonusEntries(entries), setBonusEntries), [applyChange])
-  const handleDeleteBonusEntry = useCallback(async (id: string) => applyChange(await salaryActions.deleteBonusEntry(id), setBonusEntries, id), [applyChange])
-  const handleAddTimeOff = useCallback(async (kind: TimeOffKind, entries: any[]) => applyChange(await salaryActions.addBulkTimeOffEntries(kind, entries), setTimeOff), [applyChange])
-  const handleDeleteTimeOff = useCallback(async (id: string) => applyChange(await salaryActions.deleteTimeOffEntry(id), setTimeOff, id), [applyChange])
-
-  // Payslip actions
-  const handleCreatePayslips = useCallback(async (m: number, y: number, workingDaysByWorker?: Record<string, number>) => {
-    const result = await salaryActions.createMonthlyPayslips(m, y, workingDaysByWorker)
-    if (result && !('error' in result) && result.payslips) setPayslips(result.payslips)
-    return result
-  }, [])
-
-  const handleSignPayslip = useCallback(async (id: string, signatureData?: string) => {
-    const result = await salaryActions.signPayslip(id, signatureData)
-    if (result && !('error' in result) && result.payslip) setPayslips(prev => prev.map((p: any) => p.id === id ? result.payslip : p))
-    return result
-  }, [])
-
-  const tabs: { key: Tab; label: string; count?: number }[] = [
-    { key: 'workers', label: 'Workers', count: workers.filter((w: any) => w.is_active !== false).length },
-    { key: 'ot', label: 'Overtime & leave', count: otEntries.length + timeOff.length },
-    { key: 'bonus', label: 'Bonuses', count: bonusEntries.length },
-    { key: 'payslips', label: 'Payslips', count: payslips.length },
-  ]
-
-  const step = (delta: number) => {
-    const d = new Date(year, month - 1 + delta, 1)
-    changeMonthYear(d.getMonth() + 1, d.getFullYear())
-  }
-  const thisYear = new Date().getFullYear()
-  const years = Array.from({ length: 6 }, (_, i) => thisYear - 4 + i)
+  const [thisYear, thisMonth] = today.split('-').map(Number)
+  const years = [...new Set([...Array.from({ length: 6 }, (_, i) => thisYear - 4 + i), year])].sort()
+  const ready = !('error' in data) && data.month === month && data.year === year
 
   return (
     <div className="page-fade-in flex min-h-0 flex-1 flex-col">
@@ -133,89 +78,68 @@ export default function SalaryClient({
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-ink">Salary</h1>
-            <p className="mt-0.5 text-[13px] text-ink-muted">
-              {MONTH_NAMES[month]} {year} · {payslips.length ? `${payslips.length} payslips` : 'payslips not made yet'}
-            </p>
+            <p className="mt-0.5 text-[13px] text-ink-muted">{TAB_HINT[tab]}</p>
           </div>
-          <div className="flex items-center gap-1.5" aria-label="Month">
-            <Button size="sm" variant="ghost" aria-label="Previous month" onClick={() => step(-1)} className="w-8 px-0">‹</Button>
-            <Select aria-label="Month" value={month} onChange={e => changeMonthYear(parseInt(e.target.value), year)} className="h-8 w-auto">
-              {MONTH_NAMES.slice(1).map((m, i) => <option key={i + 1} value={i + 1}>{m}</option>)}
-            </Select>
-            <Select aria-label="Year" value={year} onChange={e => changeMonthYear(month, parseInt(e.target.value))} className="h-8 w-auto">
-              {(years.includes(year) ? years : [...years, year].sort()).map(y => <option key={y} value={y}>{y}</option>)}
-            </Select>
-            <Button size="sm" variant="ghost" aria-label="Next month" onClick={() => step(1)} className="w-8 px-0">›</Button>
-          </div>
+          {tab !== 'workers' && (
+            <div className="flex items-center gap-1.5" role="group" aria-label="Month">
+              {(month !== thisMonth || year !== thisYear) && <Button size="sm" variant="ghost" onClick={() => goTo(thisMonth, thisYear)}>This month</Button>}
+              <Button size="sm" variant="ghost" aria-label="Previous month" onClick={() => step(-1)} className="w-8 px-0">‹</Button>
+              <Select aria-label="Month" value={month} onChange={e => goTo(Number(e.target.value), year)} className="h-8 w-auto">
+                {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
+              </Select>
+              <Select aria-label="Year" value={year} onChange={e => goTo(month, Number(e.target.value))} className="h-8 w-auto">
+                {years.map(y => <option key={y} value={y}>{y}</option>)}
+              </Select>
+              <Button size="sm" variant="ghost" aria-label="Next month" onClick={() => step(1)} className="w-8 px-0">›</Button>
+            </div>
+          )}
         </div>
 
         <nav className="-mb-px flex gap-1 overflow-x-auto" role="tablist">
-          {tabs.map(tab => (
+          {(Object.keys(TAB_LABEL) as Tab[]).map(key => (
             <button
-              key={tab.key}
+              key={key}
+              type="button"
               role="tab"
-              aria-selected={activeTab === tab.key}
-              onClick={() => setActiveTab(tab.key)}
+              data-tour={`salary-${key}`}
+              aria-selected={tab === key}
+              onClick={() => openTab(key)}
               className={cn(
-                'flex shrink-0 items-center gap-1.5 border-b-2 px-3 pb-3 text-sm font-medium whitespace-nowrap transition-colors',
-                activeTab === tab.key ? 'border-brand text-ink' : 'border-transparent text-ink-muted hover:text-ink'
+                'shrink-0 border-b-2 px-3 pb-3 text-sm font-medium whitespace-nowrap transition-colors',
+                tab === key ? 'border-brand text-ink' : 'border-transparent text-ink-muted hover:text-ink'
               )}
             >
-              {tab.label}
-              {tab.count !== undefined && (
-                <span className={cn('rounded-full px-1.5 text-xs tabular-nums', activeTab === tab.key ? 'bg-brand-soft text-brand' : 'bg-surface-muted text-ink-muted')}>
-                  {tab.count}
-                </span>
-              )}
+              {TAB_LABEL[key]}
             </button>
           ))}
         </nav>
       </header>
 
-      {/* All tabs stay mounted; inactive ones are hidden to avoid remount cost. */}
       <div className="relative flex-1 overflow-y-auto px-7 py-6">
-        {isMonthLoading && (
-          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-surface/70 backdrop-blur-[2px]">
+        {loading && (
+          <div className="absolute inset-0 z-30 flex justify-center bg-canvas/60 pt-40" role="status">
             <Spinner className="size-6 text-brand" />
-            <span className="text-[13px] font-medium text-ink-soft">Loading {MONTH_NAMES[month]}…</span>
+            <span className="sr-only">Loading {monthName(month, year)}</span>
           </div>
         )}
-
-        <div hidden={activeTab !== 'workers'}>
-          <WorkersTab workers={workers} role={role} onCreateWorker={handleCreateWorker} onUpdateWorker={handleUpdateWorker} onDeleteWorker={handleDeleteWorker} />
-        </div>
-        <div hidden={activeTab !== 'ot'}>
-          <OtEntriesTab
-            workers={workers}
-            entries={otEntries}
-            timeOff={timeOff}
-            month={month}
-            year={year}
-            onAddBulkEntries={handleAddBulkOtEntries}
-            onDeleteEntry={handleDeleteOtEntry}
-            onAddTimeOff={handleAddTimeOff}
-            onDeleteTimeOff={handleDeleteTimeOff}
-          />
-        </div>
-        <div hidden={activeTab !== 'bonus'}>
-          <BonusEntriesTab workers={workers} entries={bonusEntries} month={month} year={year} onAddBulkEntries={handleAddBulkBonusEntries} onDeleteEntry={handleDeleteBonusEntry} />
-        </div>
-        <div hidden={activeTab !== 'payslips'}>
-          {/* Keyed so unsaved working-day changes don't carry into another month. */}
-          <PayslipsTab
-            key={`${year}-${month}`}
-            payslips={payslips}
-            otEntries={otEntries}
-            bonusEntries={bonusEntries}
-            timeOff={timeOff}
-            workers={workers}
-            month={month}
-            year={year}
-            role={role}
-            onCreatePayslips={handleCreatePayslips}
-            onSignPayslip={handleSignPayslip}
-          />
-        </div>
+        {'error' in data ? (
+          <Card>
+            <EmptyState
+              title={data.needsDatabaseUpdate ? 'Salary needs a database update first' : 'Couldn’t load this month'}
+              action={<Button variant="primary" onClick={() => { setLoading(true); void reload() }}>Try again</Button>}
+            >
+              {data.needsDatabaseUpdate
+                ? 'Run 20261225000000_payroll_v2.sql in the Supabase SQL editor, then try again. Nothing has been lost.'
+                : data.error}
+            </EmptyState>
+          </Card>
+        ) : ready && tab === 'payroll' ? (
+          <PayrollTab key={monthKey(month, year)} data={data} isAdmin={isAdmin} today={today} reload={reload} goTo={goTo} openTime={() => openTab('time')} />
+        ) : ready && tab === 'time' ? (
+          <TimeTab key={monthKey(month, year)} data={data} today={today} reload={reload} goTo={goTo} />
+        ) : tab === 'workers' ? (
+          <WorkersTab data={data} isAdmin={isAdmin} today={today} reload={reload} />
+        ) : null}
       </div>
     </div>
   )

@@ -15,10 +15,31 @@ export default async function AnalyticsPage() {
   since.setDate(1)
   since.setHours(0, 0, 0, 0)
 
+  type Pay = { id: string; month: number; year: number; total_salary: number; total_deductions?: number }
+  const newestPayslips = { ascending: false }
+  const approvedPayslips = async (): Promise<Pay[]> => {
+    const { data, error } = await supabase
+      .from('salary_payslips')
+      .select('id, month, year, total_salary, total_deductions')
+      .or('approved_at.not.is.null,signed_at.not.is.null')
+      .order('year', newestPayslips)
+      .order('month', newestPayslips)
+      .limit(200)
+    if (!error) return data
+    // Until the payroll database update is run, those columns don't exist.
+    const before = await supabase
+      .from('salary_payslips')
+      .select('id, month, year, total_salary')
+      .order('year', newestPayslips)
+      .order('month', newestPayslips)
+      .limit(200)
+    return before.data ?? []
+  }
+
   const [
     { data: recentJobs },
     { data: olderOpenJobs },
-    { data: payslips },
+    payslips,
     { data: pendingPaymentJobs },
     { data: metaLeads },
   ] = await Promise.all([
@@ -36,13 +57,8 @@ export default async function AnalyticsPage() {
       .eq('status', 'open')
       .lt('created_at', since.toISOString()),
 
-    // Payslips — last 200 records is more than enough for a small team
-    supabase
-      .from('salary_payslips')
-      .select('id, month, year, total_salary, basic_salary, total_ot_amount, total_bonus')
-      .order('year', { ascending: false })
-      .order('month', { ascending: false })
-      .limit(200),
+    // Approved payslips — last 200 records is more than enough for a small team
+    approvedPayslips(),
 
     // Pending payment jobs with customer name
     supabase
@@ -72,7 +88,7 @@ export default async function AnalyticsPage() {
   return (
     <AnalyticsClient
       jobs={Array.from(jobMap.values())}
-      payslips={payslips ?? []}
+      payslips={payslips}
       pendingPaymentJobs={pendingPaymentJobs ?? []}
       metaLeads={metaLeads ?? []}
     />

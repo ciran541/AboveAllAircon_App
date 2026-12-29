@@ -33,14 +33,58 @@ export type Release = {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-29-invoice-no-date",
+    title: "New: invoices without an installation date",
+    intro: "You can now make an invoice before the installation date is set.",
+    roles: ["admin"],
+    steps: [
+      {
+        title: "New: invoices without an installation date",
+        body: "Open a job and click Invoice, even if no date is set yet. The date line is left off. If the job has a date you don't want to show, clear the Installation date box on the invoice.",
+      },
+    ],
+  },
+  {
+    id: "2026-12-25-payroll",
+    title: "Salary has been redesigned",
+    intro: "One place to log time and one place to pay everyone. Pay is calculated the same way as before. Want a quick look?",
+    roles: ["admin"],
+    steps: [
+      {
+        title: "Supervisor: Time & leave",
+        body: "Overtime, leave and MC are now on one calendar. Click any day to fill it in, or click a date to do the whole team. This computer remembers the tab you used last.",
+        page: "/dashboard/salary",
+        target: "[data-tour=salary-time]",
+      },
+      {
+        title: "Admin: Payroll",
+        body: "Everyone's pay for the month on one line each. It updates by itself, so there's nothing to recalculate. Click a worker to see how the amount is worked out.",
+        page: "/dashboard/salary",
+        target: "[data-tour=salary-payroll]",
+      },
+      {
+        title: "Approve, pay, sign",
+        body: "Approve when the amounts are right, mark as paid after the bank transfer, then the worker signs. Approved pay is locked. If something was wrong, open the worker and click Reopen.",
+        page: "/dashboard/salary",
+        target: "[data-tour=payroll-actions]",
+      },
+      {
+        title: "Pay rises start from a month",
+        body: "When you change someone's basic pay in Workers, choose the month it starts. Earlier months keep the old pay.",
+        page: "/dashboard/salary",
+        target: "[data-tour=salary-workers]",
+      },
+    ],
+  },
+  {
     id: "2026-12-24-leave-mc",
     title: "New: leave and MC days",
-    intro: "On the Salary page, open Overtime & leave and click \"Add leave days\" or \"Add MC days\". Pay is worked out for you, and payslips that aren't signed yet update on their own.",
+    intro: "On the Salary page, open Time & leave and click \"Add leave days\" or \"Add MC days\". The pay is worked out for you.",
     roles: ["admin", "staff"],
     steps: [
       {
         title: "New: leave and MC days",
-        body: "On the Salary page, open Overtime & leave and click \"Add leave days\" or \"Add MC days\". Pay is worked out for you, and payslips that aren't signed yet update on their own.",
+        body: "On the Salary page, open Time & leave and click \"Add leave days\" or \"Add MC days\". The pay is worked out for you.",
         page: "/dashboard/salary",
       },
     ],

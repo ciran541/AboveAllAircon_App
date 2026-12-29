@@ -404,7 +404,7 @@ export interface InvoiceData {
   quotedAmount: number;
   depositCollected: number;
   balance: number;
-  jobDateStr: string;        // e.g. "March 25th, 2026" or "TBD"
+  jobDateStr: string;        // e.g. "25/03/2026"; empty leaves the line off
   isQuotation?: boolean;
   cvRedeemed?: boolean;
   cvAmount?: number;
@@ -847,9 +847,11 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
                 CV redeemed (SG Climate Voucher)
               </Text>
             )}
-            <Text style={[styles.footerBold, { marginBottom: 12 }]}>
-              Job will take place and be completed on {data.jobDateStr}
-            </Text>
+            {data.jobDateStr.trim() ? (
+              <Text style={[styles.footerBold, { marginBottom: 12 }]}>
+                Job will take place and be completed on {data.jobDateStr}
+              </Text>
+            ) : null}
             <Text style={{ marginTop: 18 }}>
               Thank you for choosing us!
             </Text>

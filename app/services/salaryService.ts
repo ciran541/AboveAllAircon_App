@@ -1,449 +1,95 @@
 /**
  * app/services/salaryService.ts
  *
- * Server-only domain service for salary module.
- * All direct Supabase mutations for workers, OT entries, bonus entries, leave/MC, and payslips live here.
+ * Server-only domain service for the Salary page.
+ *
+ * A month's pay is worked out from what was logged (overtime, leave, MC,
+ * bonuses, deductions) every time it's read, so there is nothing to
+ * "recalculate". Approving a worker's pay saves it as a payslip, which then
+ * never changes unless it's reopened.
  */
 
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
-import { STANDARD_WORKING_DAYS, calculatePay } from '@/lib/payslip'
-import { timeOffProblem, type TimeOffKind } from '@/lib/timeOff'
+import { todayInBusinessTz } from '@/lib/appointments'
+import { FIRST_MONTH, STANDARD_WORKING_DAYS, calculatePay, cents, monthKey, payRateFor, progressOf, type PayRate, type Payslip } from '@/lib/payslip'
+import { isSunday, type TimeOffKind } from '@/lib/timeOff'
 
 type Supabase = Awaited<ReturnType<typeof createClient>>
+type Result = { error: string } | { success: true }
 
-/** First day of the month, and of the one after it. */
-function monthRange(month: number, year: number) {
-  const iso = (m: number, y: number) => `${y}-${String(m).padStart(2, '0')}-01`
-  return { start: iso(month, year), end: month === 12 ? iso(1, year + 1) : iso(month + 1, year) }
-}
-
-/** The leave/MC migration is applied by hand, so the app may briefly be ahead of it. */
-const isMissingTable = (error: { code?: string } | null) => error?.code === 'PGRST205' || error?.code === '42P01'
-
-function invalidateSalaryCaches() {
-  revalidatePath('/dashboard/salary')
-}
-
-// ── Workers ───────────────────────────────────────────────────────────────────
-
-export async function getWorkers() {
-  const supabase = await createClient()
-  const { data, error } = await supabase
-    .from('workers')
-    .select('*')
-    .eq('is_active', true)
-    .order('name', { ascending: true })
-
-  if (error) return { error: error.message, workers: [] }
-  return { workers: data ?? [] }
-}
-
-export async function createWorker(worker: {
+export interface Worker {
+  id: string
   name: string
-  wp_number?: string
+  wp_number: string
   basic_salary: number
-  bank_account?: string
-  fin_no?: string
-  levy?: number
-  sunday_ot_multiplier?: number
-}) {
-  const supabase = await createClient()
-  const insertPayload: Record<string, any> = {
-    name: worker.name,
-    wp_number: worker.wp_number ?? '',
-    basic_salary: worker.basic_salary,
-    bank_account: worker.bank_account ?? '',
-    fin_no: worker.fin_no ?? '',
-    levy: worker.levy ?? 0,
-    sunday_ot_multiplier: worker.sunday_ot_multiplier ?? 1.5,
-  }
-
-  let { data, error } = await supabase
-    .from('workers')
-    .insert([insertPayload])
-    .select()
-    .single()
-
-  // Fallback if migration hasn't been run yet
-  if (error && error.code === 'PGRST204') {
-    delete insertPayload.sunday_ot_multiplier
-    const retry = await supabase
-      .from('workers')
-      .insert([insertPayload])
-      .select()
-      .single()
-    data = retry.data
-    error = retry.error
-  }
-
-  if (error) return { error: error.message }
-  invalidateSalaryCaches()
-  return { worker: data }
+  bank_account: string
+  fin_no: string
+  levy: number
+  sunday_ot_multiplier: number
+  is_active: boolean
+  start_date: string | null
+  created_at: string
 }
+export interface OtEntry { id: string; worker_id: string; entry_date: string; hours: number; notes: string }
+export interface TimeOffEntry { id: string; worker_id: string; kind: TimeOffKind; entry_date: string; days: number; notes: string }
+export type PayItemKind = 'bonus' | 'deduction'
+export interface PayItem { id: string; worker_id: string; entry_date: string; amount: number; notes: string }
+export interface PayslipVersion { id: string; worker_id: string | null; reason: string; created_at: string; total: string }
 
-export async function updateWorker(
-  id: string,
-  updates: Partial<{
-    name: string
-    wp_number: string
-    basic_salary: number
-    bank_account: string
-    fin_no: string
-    levy: number
-    sunday_ot_multiplier: number
-  }>
-) {
-  const supabase = await createClient()
-  const updatePayload: Record<string, any> = { ...updates, updated_at: new Date().toISOString() }
-
-  let { data, error } = await supabase
-    .from('workers')
-    .update(updatePayload)
-    .eq('id', id)
-    .select()
-    .single()
-
-  // Fallback if migration hasn't been run yet
-  if (error && error.code === 'PGRST204') {
-    delete updatePayload.sunday_ot_multiplier
-    const retry = await supabase
-      .from('workers')
-      .update(updatePayload)
-      .eq('id', id)
-      .select()
-      .single()
-    data = retry.data
-    error = retry.error
-  }
-
-  if (error) return { error: error.message }
-  invalidateSalaryCaches()
-  return { worker: data }
+export interface PayrollMonth {
+  month: number
+  year: number
+  /** Everyone, including people who have left, for names on old records. */
+  workers: Worker[]
+  rates: PayRate[]
+  payslips: Payslip[]
+  ot: OtEntry[]
+  timeOff: TimeOffEntry[]
+  bonuses: PayItem[]
+  deductions: PayItem[]
+  versions: PayslipVersion[]
+  /** The month before's total, once all of it was approved. */
+  previousTotal: number | null
+  /** Earlier months with something still to do. */
+  unfinished: { month: number; year: number }[]
 }
+export type PayrollMonthResult = PayrollMonth | { error: string; needsDatabaseUpdate?: boolean }
 
-export async function deleteWorker(id: string) {
-  const supabase = await createClient()
-  // Soft-delete
-  const { error } = await supabase
-    .from('workers')
-    .update({ is_active: false, updated_at: new Date().toISOString() })
-    .eq('id', id)
+const PAY_ITEM_TABLE: Record<PayItemKind, string> = { bonus: 'bonus_entries', deduction: 'deduction_entries' }
 
+const done = (error: { message: string } | null): Result => {
   if (error) return { error: error.message }
-  invalidateSalaryCaches()
+  revalidatePath('/dashboard/salary')
   return { success: true }
 }
 
-// ── OT Entries ────────────────────────────────────────────────────────────────
-
-export async function getOtEntries(month: number, year: number) {
-  const supabase = await createClient()
-
-  // Calculate date range for the month
-  const startDate = `${year}-${String(month).padStart(2, '0')}-01`
-  const endMonth = month === 12 ? 1 : month + 1
-  const endYear = month === 12 ? year + 1 : year
-  const endDate = `${endYear}-${String(endMonth).padStart(2, '0')}-01`
-
-  const { data, error } = await supabase
-    .from('ot_entries')
-    .select('*')
-    .gte('entry_date', startDate)
-    .lt('entry_date', endDate)
-    .order('entry_date', { ascending: true })
-
-  if (error) return { error: error.message, entries: [] }
-  return { entries: data ?? [] }
+/** First day of the month, and of the one after it. */
+function monthRange(month: number, year: number) {
+  return { start: `${monthKey(month, year)}-01`, end: month === 12 ? `${monthKey(1, year + 1)}-01` : `${monthKey(month + 1, year)}-01` }
 }
 
-export async function addOtEntry(entry: {
-  worker_id: string
-  entry_date: string
-  hours: number
-  notes?: string
-}, userId: string) {
-  const supabase = await createClient()
-  const { data, error } = await supabase
-    .from('ot_entries')
-    .insert([{
-      worker_id: entry.worker_id,
-      entry_date: entry.entry_date,
-      hours: entry.hours,
-      notes: entry.notes ?? '',
-      created_by: userId,
-    }])
-    .select()
-    .single()
+/** Database updates are applied by hand, so the app can briefly be ahead of them. */
+const isMissingFromDatabase = (error: { code?: string } | null) => ['PGRST205', 'PGRST204', 'PGRST202', '42P01', '42703'].includes(error?.code ?? '')
 
-  if (error) return { error: error.message }
-  invalidateSalaryCaches()
-  return { entry: data }
-}
+// ── A month ───────────────────────────────────────────────────────────────────
 
-export async function addBulkOtEntries(entries: Array<{
-  worker_id: string
-  entry_date: string
-  hours: number
-  notes?: string
-}>, userId: string) {
-  if (entries.length === 0) return { success: true }
-  
-  const supabase = await createClient()
-  const { data, error } = await supabase
-    .from('ot_entries')
-    .insert(entries.map(e => ({
-      worker_id: e.worker_id,
-      entry_date: e.entry_date,
-      hours: e.hours,
-      notes: e.notes ?? '',
-      created_by: userId,
-    })))
-    .select()
+/** One worker's pay for the month, worked out from what's logged. */
+function draftPayslip(w: Worker, month: number, year: number, workingDays: number, data: Pick<PayrollMonth, 'rates' | 'ot' | 'timeOff' | 'bonuses' | 'deductions'>): Payslip {
+  const sum = <T extends { worker_id: string }>(rows: T[], value: (row: T) => number) =>
+    rows.reduce((total, row) => (row.worker_id === w.id ? total + value(row) : total), 0)
 
-  if (error) return { error: error.message }
-  const sync = await syncPayslips(entries)
-  invalidateSalaryCaches()
-  return { entries: data, ...sync }
-}
+  const { basic, sundayMultiplier } = payRateFor(w, data.rates, month, year)
+  const leaveDays = sum(data.timeOff, e => (e.kind === 'leave' ? Number(e.days) : 0))
+  const mcDays = sum(data.timeOff, e => (e.kind === 'mc' ? Number(e.days) : 0))
+  const weekdayOtHours = sum(data.ot, e => (isSunday(e.entry_date) ? 0 : Number(e.hours)))
+  const sundayOtHours = sum(data.ot, e => (isSunday(e.entry_date) ? Number(e.hours) : 0))
+  const bonus = cents(sum(data.bonuses, e => Number(e.amount)))
+  const deductions = cents(sum(data.deductions, e => Number(e.amount)))
+  const pay = calculatePay({ fullBasic: basic, workingDays, leaveDays, mcDays, weekdayOtHours, sundayOtHours, sundayMultiplier, bonus, deductions })
 
-export async function deleteOtEntry(id: string) {
-  const supabase = await createClient()
-  const { data, error } = await supabase
-    .from('ot_entries')
-    .delete()
-    .eq('id', id)
-    .select('worker_id, entry_date')
-
-  return afterDelete(data, error)
-}
-
-// ── Bonus Entries ─────────────────────────────────────────────────────────────
-
-export async function getBonusEntries(month: number, year: number) {
-  const supabase = await createClient()
-
-  const startDate = `${year}-${String(month).padStart(2, '0')}-01`
-  const endMonth = month === 12 ? 1 : month + 1
-  const endYear = month === 12 ? year + 1 : year
-  const endDate = `${endYear}-${String(endMonth).padStart(2, '0')}-01`
-
-  const { data, error } = await supabase
-    .from('bonus_entries')
-    .select('*')
-    .gte('entry_date', startDate)
-    .lt('entry_date', endDate)
-    .order('entry_date', { ascending: true })
-
-  if (error) return { error: error.message, entries: [] }
-  return { entries: data ?? [] }
-}
-
-export async function addBonusEntry(entry: {
-  worker_id: string
-  entry_date: string
-  amount: number
-  notes?: string
-}, userId: string) {
-  const supabase = await createClient()
-  const { data, error } = await supabase
-    .from('bonus_entries')
-    .insert([{
-      worker_id: entry.worker_id,
-      entry_date: entry.entry_date,
-      amount: entry.amount,
-      notes: entry.notes ?? '',
-      created_by: userId,
-    }])
-    .select()
-    .single()
-
-  if (error) return { error: error.message }
-  invalidateSalaryCaches()
-  return { entry: data }
-}
-
-export async function addBulkBonusEntries(entries: Array<{
-  worker_id: string
-  entry_date: string
-  amount: number
-  notes?: string
-}>, userId: string) {
-  if (entries.length === 0) return { success: true }
-  
-  const supabase = await createClient()
-  const { data, error } = await supabase
-    .from('bonus_entries')
-    .insert(entries.map(e => ({
-      worker_id: e.worker_id,
-      entry_date: e.entry_date,
-      amount: e.amount,
-      notes: e.notes ?? '',
-      created_by: userId,
-    })))
-    .select()
-
-  if (error) return { error: error.message }
-  const sync = await syncPayslips(entries)
-  invalidateSalaryCaches()
-  return { entries: data, ...sync }
-}
-
-export async function deleteBonusEntry(id: string) {
-  const supabase = await createClient()
-  const { data, error } = await supabase
-    .from('bonus_entries')
-    .delete()
-    .eq('id', id)
-    .select('worker_id, entry_date')
-
-  return afterDelete(data, error)
-}
-
-/** A delete the database refuses comes back as no rows rather than an error. */
-async function afterDelete(rows: EntryRef[] | null, error: { message: string } | null) {
-  if (error) return { error: error.message }
-  if (!rows?.length) return { error: 'Only an admin or the person who added it can delete this.' }
-  const sync = await syncPayslips(rows)
-  invalidateSalaryCaches()
-  return { success: true, ...sync }
-}
-
-// ── Leave and MC ──────────────────────────────────────────────────────────────
-
-export async function getTimeOffEntries(month: number, year: number) {
-  const supabase = await createClient()
-  const { start, end } = monthRange(month, year)
-  const { data, error } = await supabase
-    .from('time_off_entries')
-    .select('*')
-    .gte('entry_date', start)
-    .lt('entry_date', end)
-    .order('entry_date', { ascending: true })
-
-  if (isMissingTable(error)) return { entries: [] }
-  if (error) return { error: error.message, entries: [] }
-  return { entries: data ?? [] }
-}
-
-export async function addBulkTimeOffEntries(kind: TimeOffKind, entries: Array<{
-  worker_id: string
-  entry_date: string
-  days: number
-  notes?: string
-}>, userId: string) {
-  if (kind !== 'leave' && kind !== 'mc') return { error: 'Choose leave or MC.' }
-  if (entries.length === 0) return { success: true }
-
-  const supabase = await createClient()
-  const workerIds = entries.map(e => e.worker_id)
-
-  // Checked here rather than in the form: the date can be in a month the
-  // screen hasn't loaded, or someone else may have just added the same day.
-  const dates = entries.map(e => e.entry_date).sort()
-  const from = `${dates[0].slice(0, 7)}-01`
-  const [{ data: workers, error: workersError }, { data: existing, error: existingError }] = await Promise.all([
-    supabase.from('workers').select('id, name').in('id', workerIds),
-    supabase.from('time_off_entries').select('worker_id, entry_date, days').in('worker_id', workerIds).gte('entry_date', from),
-  ])
-  if (isMissingTable(existingError)) return { error: 'Leave and MC need a database update first. Please ask your admin.' }
-  if (workersError || existingError) return { error: (workersError ?? existingError)!.message }
-
-  for (const e of entries) {
-    const own = (existing ?? []).filter(x => x.worker_id === e.worker_id).map(x => ({ entry_date: x.entry_date, days: Number(x.days) }))
-    const problem = timeOffProblem(e, own)
-    if (problem) return { error: `${workers?.find(w => w.id === e.worker_id)?.name ?? 'Worker'}: ${problem}` }
-  }
-
-  const { data, error } = await supabase
-    .from('time_off_entries')
-    .insert(entries.map(e => ({
-      worker_id: e.worker_id,
-      kind,
-      entry_date: e.entry_date,
-      days: e.days,
-      notes: e.notes ?? '',
-      created_by: userId,
-    })))
-    .select()
-
-  if (error) return { error: error.message }
-  const sync = await syncPayslips(entries)
-  invalidateSalaryCaches()
-  return { entries: data, ...sync }
-}
-
-export async function deleteTimeOffEntry(id: string) {
-  const supabase = await createClient()
-  const { data, error } = await supabase
-    .from('time_off_entries')
-    .delete()
-    .eq('id', id)
-    .select('worker_id, entry_date')
-
-  return afterDelete(data, error)
-}
-
-// ── Payslips ──────────────────────────────────────────────────────────────────
-
-export async function getPayslips(month: number, year: number) {
-  const supabase = await createClient()
-  const { data, error } = await supabase
-    .from('salary_payslips')
-    .select('*')
-    .eq('month', month)
-    .eq('year', year)
-    .order('worker_name', { ascending: true })
-
-  if (error) return { error: error.message, payslips: [] }
-  return { payslips: data ?? [] }
-}
-
-/** Returns true if a YYYY-MM-DD date string falls on a Sunday. */
-function isSunday(dateStr: string): boolean {
-  // Parse as local date to avoid timezone shifts changing the day
-  const [y, m, d] = dateStr.split('-').map(Number)
-  return new Date(y, m - 1, d).getDay() === 0
-}
-
-type MonthTotals = { weekdayOt: number; sundayOt: number; bonus: number; leave: number; mc: number }
-
-/** Everything logged in a month, added up per worker. */
-async function loadMonthTotals(supabase: Supabase, month: number, year: number): Promise<{ error: string } | { totalsFor: (workerId: string) => MonthTotals }> {
-  const { start, end } = monthRange(month, year)
-  const inMonth = (table: string) => supabase.from(table).select('*').gte('entry_date', start).lt('entry_date', end)
-  const [ot, bonus, timeOff] = await Promise.all([inMonth('ot_entries'), inMonth('bonus_entries'), inMonth('time_off_entries')])
-  const error = ot.error ?? bonus.error ?? (isMissingTable(timeOff.error) ? null : timeOff.error)
-  if (error) return { error: error.message }
-
-  const byWorker = new Map<string, MonthTotals>()
-  const totalsFor = (workerId: string) => {
-    let t = byWorker.get(workerId)
-    if (!t) byWorker.set(workerId, (t = { weekdayOt: 0, sundayOt: 0, bonus: 0, leave: 0, mc: 0 }))
-    return t
-  }
-  for (const e of ot.data ?? []) totalsFor(e.worker_id)[isSunday(e.entry_date) ? 'sundayOt' : 'weekdayOt'] += Number(e.hours)
-  for (const e of bonus.data ?? []) totalsFor(e.worker_id).bonus += Number(e.amount)
-  for (const e of timeOff.data ?? []) totalsFor(e.worker_id)[e.kind === 'mc' ? 'mc' : 'leave'] += Number(e.days)
-  return { totalsFor }
-}
-
-/** A payslip row: the worker's details as they are now, and the month worked out. */
-function buildPayslipRow(w: any, month: number, year: number, workingDays: number, t: MonthTotals) {
-  const fullBasic = Number(w.basic_salary)
-  const sundayMultiplier = Number(w.sunday_ot_multiplier ?? 1.5)
-  const pay = calculatePay({
-    fullBasic,
-    workingDays,
-    leaveDays: t.leave,
-    mcDays: t.mc,
-    weekdayOtHours: t.weekdayOt,
-    sundayOtHours: t.sundayOt,
-    sundayMultiplier,
-    bonus: t.bonus,
-  })
-  const cents = (n: number) => Math.round(n * 100) / 100
   return {
+    id: null,
     worker_id: w.id,
     month,
     year,
@@ -451,201 +97,301 @@ function buildPayslipRow(w: any, month: number, year: number, workingDays: numbe
     wp_number: w.wp_number ?? '',
     bank_account: w.bank_account ?? '',
     working_days: workingDays,
-    // The basic actually paid; the normal monthly one is full_basic_salary.
+    full_basic_salary: basic,
     basic_salary: pay.finalBasic,
-    full_basic_salary: fullBasic,
-    leave_days: t.leave,
-    mc_days: t.mc,
+    leave_days: leaveDays,
+    mc_days: mcDays,
     ot_per_hour: pay.otPerHour,
     additional_3hr_ot: pay.builtInOtHours,
     additional_ot: pay.extraOtHours,
     total_ot: pay.totalOtHours,
     total_ot_amount: pay.otAmount,
-    total_bonus: cents(t.bonus),
-    total_salary: pay.total,
-    weekday_ot_hours: cents(t.weekdayOt),
+    weekday_ot_hours: cents(weekdayOtHours),
     weekday_ot_amount: pay.weekdayOtAmount,
-    sunday_ot_hours: cents(t.sundayOt),
+    sunday_ot_hours: cents(sundayOtHours),
     sunday_ot_multiplier: sundayMultiplier,
     sunday_ot_amount: pay.sundayOtAmount,
-  }
-}
-type PayslipRow = ReturnType<typeof buildPayslipRow>
-
-/** Columns added by later migrations, newest first. */
-const LATER_COLUMNS: (keyof PayslipRow)[][] = [
-  ['full_basic_salary', 'leave_days', 'mc_days'],
-  ['weekday_ot_hours', 'weekday_ot_amount', 'sunday_ot_hours', 'sunday_ot_multiplier', 'sunday_ot_amount'],
-]
-
-/** Saves payslip rows, leaving out columns whose migration hasn't been run yet. */
-async function writePayslips<R extends { error: { code?: string; message: string } | null }>(
-  rows: PayslipRow[],
-  write: (rows: Partial<PayslipRow>[]) => PromiseLike<R>
-): Promise<R> {
-  let current: Partial<PayslipRow>[] = rows
-  let result = await write(current)
-  for (const columns of LATER_COLUMNS) {
-    if (result.error?.code !== 'PGRST204') break
-    // Never drop the reason someone's pay is lower.
-    if (current.some(r => r.leave_days || r.mc_days)) break
-    current = current.map(r => Object.fromEntries(Object.entries(r).filter(([k]) => !columns.includes(k as keyof PayslipRow))))
-    result = await write(current)
-  }
-  return result
-}
-
-type EntryRef = { worker_id: string; entry_date: string }
-
-/**
- * Brings unsigned payslips up to date after overtime, a bonus, leave or MC is
- * added or removed. Signed ones never change; their workers' names come back so
- * the screen can say so. Months without payslips have nothing to update.
- *
- * Updates in place, which staff are allowed to do, unlike making payslips.
- * The entry itself is already saved, so problems are returned separately.
- */
-async function syncPayslips(entries: EntryRef[]) {
-  const supabase = await createClient()
-  const payslips: any[] = []
-  const signed: string[] = []
-  try {
-    const workerIds = [...new Set(entries.map(e => e.worker_id))]
-    const { data: workers, error: workersError } = await supabase.from('workers').select('*').in('id', workerIds)
-    if (workersError) throw new Error(workersError.message)
-
-    for (const key of new Set(entries.map(e => e.entry_date.slice(0, 7)))) {
-      const [year, month] = key.split('-').map(Number)
-      const affected = new Set(entries.filter(e => e.entry_date.startsWith(key)).map(e => e.worker_id))
-      const { data: existing, error } = await supabase
-        .from('salary_payslips')
-        .select('id, worker_id, worker_name, working_days, signed_at')
-        .eq('month', month)
-        .eq('year', year)
-        .in('worker_id', [...affected])
-      if (error) throw new Error(error.message)
-
-      signed.push(...(existing ?? []).filter(p => p.signed_at).map(p => p.worker_name))
-      const open = (existing ?? []).filter(p => !p.signed_at)
-      if (!open.length) continue
-
-      const totals = await loadMonthTotals(supabase, month, year)
-      if ('error' in totals) throw new Error(totals.error)
-
-      await Promise.all(open.map(async p => {
-        const worker = workers?.find(w => w.id === p.worker_id)
-        if (!worker) return
-        const row = buildPayslipRow(worker, month, year, Number(p.working_days), totals.totalsFor(worker.id))
-        const { data, error } = await writePayslips([row], ([r]) =>
-          supabase.from('salary_payslips').update(r).eq('id', p.id).is('signed_at', null).select().maybeSingle()
-        )
-        if (error) throw new Error(error.message)
-        // Signed in the moment between reading and writing.
-        if (data) payslips.push(data)
-        else signed.push(p.worker_name)
-      }))
-    }
-    return { payslips, signed }
-  } catch (err) {
-    console.error('[salary] payslips not updated:', err)
-    return { payslips, signed, payslipError: err instanceof Error ? err.message : 'Unknown error' }
+    total_bonus: bonus,
+    total_deductions: deductions,
+    total_salary: pay.total,
+    approved_at: null,
+    paid_on: null,
+    signed_at: null,
   }
 }
 
-/**
- * Core function: Creates monthly payslips for all active workers.
- * Snapshots worker data and calculates pay (see lib/payslip.ts).
- * Sunday OT entries use each worker's configured sunday_ot_multiplier;
- * weekday OT always uses 1.5×.
- *
- * workingDaysByWorker maps worker_id -> days employed that month. Workers not
- * in it keep the days on their current payslip, or get a full month.
- */
-export async function createMonthlyPayslips(
-  month: number,
-  year: number,
-  workingDaysByWorker: Record<string, number> = {}
-) {
-  const supabase = await createClient()
+async function loadMonth(supabase: Supabase, month: number, year: number): Promise<PayrollMonthResult> {
+  const { start, end } = monthRange(month, year)
+  const inMonth = (table: string) =>
+    supabase.from(table).select('*').gte('entry_date', start).lt('entry_date', end).order('entry_date', { ascending: true })
 
-  // 1. Get all active workers
-  const { data: workers, error: workersError } = await supabase
-    .from('workers')
-    .select('*')
-    .eq('is_active', true)
-    .order('name')
+  const results = await Promise.all([
+    supabase.from('workers').select('*').order('name', { ascending: true }),
+    supabase.from('worker_pay_rates').select('worker_id, from_month, basic_salary, sunday_ot_multiplier'),
+    supabase.from('salary_payslips').select('*').eq('month', month).eq('year', year),
+    inMonth('ot_entries'),
+    inMonth('time_off_entries'),
+    inMonth('bonus_entries'),
+    inMonth('deduction_entries'),
+    supabase.from('payslip_versions').select('id, worker_id, reason, created_at, total:payslip->>total_salary').eq('month', month).eq('year', year).order('created_at', { ascending: false }),
+    supabase.from('salary_payslips').select('month, year, total_salary, approved_at, paid_on, signed_at').gte('year', year - 1),
+  ])
+  const failed = results.find(r => r.error)?.error
+  if (failed) return { error: failed.message, needsDatabaseUpdate: isMissingFromDatabase(failed) }
 
-  if (workersError) return { error: workersError.message }
-  if (!workers || workers.length === 0) return { error: 'No active workers found.' }
+  const [workers, rates, saved, ot, timeOff, bonuses, deductions, versions, recent] = results.map(r => r.data ?? []) as [
+    Worker[], PayRate[], Payslip[], OtEntry[], TimeOffEntry[], PayItem[], PayItem[], PayslipVersion[],
+    Pick<Payslip, 'month' | 'year' | 'total_salary' | 'approved_at' | 'paid_on' | 'signed_at'>[],
+  ]
+  const logged = { rates, ot, timeOff, bonuses, deductions }
 
-  // 2. Overtime, bonuses, leave and MC for the month
-  const totals = await loadMonthTotals(supabase, month, year)
-  if ('error' in totals) return { error: totals.error }
+  const savedByWorker = new Map(saved.map(p => [p.worker_id, p]))
+  const approved = saved.filter(p => progressOf(p).approved)
+  const settled = new Set(approved.map(p => p.worker_id))
+  const hasEntries = new Set([...ot, ...timeOff, ...bonuses, ...deductions].map(e => e.worker_id))
 
-  // 3. Fetch existing payslips for the month
-  const { data: existingPayslips, error: existingError } = await supabase
-    .from('salary_payslips')
-    .select('id, worker_id, working_days, signed_at')
-    .eq('month', month)
-    .eq('year', year)
-
-  if (existingError) return { error: existingError.message }
-  const existingByWorker = new Map((existingPayslips ?? []).map(p => [p.worker_id, p]))
-
-  // 4. Build payslip rows (skipping workers with signed payslips)
-  const payslipRows = workers
-    .filter(w => !existingByWorker.get(w.id)?.signed_at)
+  // Someone who has left, or hadn't started yet, only appears if there's something to pay.
+  const key = monthKey(month, year)
+  const drafts = workers
+    .filter(w => !settled.has(w.id))
+    .filter(w => savedByWorker.has(w.id) || hasEntries.has(w.id) || (w.is_active && (w.start_date ?? w.created_at).slice(0, 7) <= key))
     .map(w => {
-      const workingDays = workingDaysByWorker[w.id] ?? Number(existingByWorker.get(w.id)?.working_days ?? STANDARD_WORKING_DAYS)
-      return buildPayslipRow(w, month, year, workingDays, totals.totalsFor(w.id))
+      // Unapproved rows are only kept for their number of working days.
+      const row = savedByWorker.get(w.id)
+      return { ...draftPayslip(w, month, year, Number(row?.working_days ?? STANDARD_WORKING_DAYS), logged), id: row?.id ?? null }
     })
 
-  // 5. Delete existing UNSIGNED payslips for this month
-  const unsignedPayslipIds = (existingPayslips ?? [])
-    .filter(p => p.signed_at === null)
-    .map(p => p.id)
+  // Earlier months to go back to: anything unapproved, unpaid or unsigned, or
+  // last month if nobody has started on it.
+  const today = todayInBusinessTz().slice(0, 7)
+  const [thisYear, thisMonth] = today.split('-').map(Number)
+  const lastMonth = thisMonth === 1 ? monthKey(12, thisYear - 1) : monthKey(thisMonth - 1, thisYear)
+  const open = new Set(recent.filter(p => progressOf(p).next !== 'done').map(p => monthKey(p.month, p.year)))
+  const wasEmployed = workers.some(w => w.is_active && (w.start_date ?? w.created_at).slice(0, 7) <= lastMonth)
+  if (wasEmployed && !recent.some(p => monthKey(p.month, p.year) === lastMonth)) open.add(lastMonth)
+  const unfinished = [...open].filter(k => k < today && k !== key).sort().map(k => ({ year: Number(k.slice(0, 4)), month: Number(k.slice(5)) }))
 
-  if (unsignedPayslipIds.length > 0) {
-    await supabase
-      .from('salary_payslips')
-      .delete()
-      .in('id', unsignedPayslipIds)
+  const before = recent.filter(p => (month === 1 ? p.month === 12 && p.year === year - 1 : p.month === month - 1 && p.year === year))
+  const previousTotal = before.length && before.every(p => progressOf(p).approved) ? cents(before.reduce((s, p) => s + Number(p.total_salary), 0)) : null
+
+  return {
+    month,
+    year,
+    workers,
+    ...logged,
+    payslips: [...approved, ...drafts].sort((a, b) => a.worker_name.localeCompare(b.worker_name)),
+    versions,
+    previousTotal,
+    unfinished,
   }
-
-  // 6. Insert new payslips
-  if (payslipRows.length > 0) {
-    const { error: insertError } = await writePayslips(payslipRows, rows =>
-      supabase.from('salary_payslips').insert(rows)
-    )
-
-    if (insertError) return { error: insertError.message }
-  }
-
-  // Refetch all to return the updated list including preserved signed ones
-  const { data: finalPayslips } = await supabase
-    .from('salary_payslips')
-    .select('*')
-    .eq('month', month)
-    .eq('year', year)
-    .order('worker_name', { ascending: true })
-
-  invalidateSalaryCaches()
-  return { payslips: finalPayslips ?? [] }
 }
 
-export async function signPayslip(payslipId: string, signatureData?: string) {
-  const supabase = await createClient()
-  const updateData: Record<string, any> = { signed_at: new Date().toISOString() }
-  if (signatureData) updateData.signature_data = signatureData
+export async function getPayrollMonth(month: number, year: number): Promise<PayrollMonthResult> {
+  if (!(month >= 1 && month <= 12) || !(year >= 2020 && year <= 2100)) return { error: 'That month isn’t valid.' }
+  return loadMonth(await createClient(), month, year)
+}
 
+/** Leave and MC for the whole year, for the year view. */
+export async function getTimeOffYear(year: number): Promise<{ error: string } | { entries: Pick<TimeOffEntry, 'worker_id' | 'kind' | 'entry_date' | 'days'>[] }> {
+  const supabase = await createClient()
+  const entries: Pick<TimeOffEntry, 'worker_id' | 'kind' | 'entry_date' | 'days'>[] = []
+  const page = 1000 // the most the database returns at once
+  for (let from = 0; ; from += page) {
+    const { data, error } = await supabase
+      .from('time_off_entries')
+      .select('worker_id, kind, entry_date, days')
+      .gte('entry_date', `${year}-01-01`)
+      .lt('entry_date', `${year + 1}-01-01`)
+      .order('id')
+      .range(from, from + page - 1)
+    if (error) return { error: error.message }
+    entries.push(...(data as typeof entries))
+    if (data.length < page) return { entries }
+  }
+}
+
+// ── Overtime, leave and MC ────────────────────────────────────────────────────
+
+/** What a day should hold. A part that's left out stays as it is. */
+export type DayChange = { worker_id: string; date: string; ot_hours?: number; leave?: number; mc?: number; note?: string }
+
+/** Saves all of the days or none; the checks live in the database function. */
+export async function saveDays(days: DayChange[]): Promise<Result> {
+  if (!days.length) return { success: true }
+  const supabase = await createClient()
+  const { error } = await supabase.rpc('save_salary_days', { p_days: days })
+  return done(error)
+}
+
+// ── Bonuses and deductions ────────────────────────────────────────────────────
+
+/** Approved pay is final, so nothing may be added to or taken from its month. */
+async function whyLocked(supabase: Supabase, workerIds: string[], date: string): Promise<string | null> {
+  const [year, month] = date.split('-').map(Number)
   const { data, error } = await supabase
     .from('salary_payslips')
-    .update(updateData)
-    .eq('id', payslipId)
-    .select()
-    .single()
+    .select('worker_name, approved_at, paid_on, signed_at')
+    .eq('month', month)
+    .eq('year', year)
+    .in('worker_id', workerIds)
+  if (error) return error.message
+  const names = data.filter(p => progressOf(p).approved).map(p => p.worker_name)
+  return names.length ? `Already approved for that month: ${names.join(', ')}. Reopen it first to make changes.` : null
+}
 
-  if (error) return { error: error.message }
-  invalidateSalaryCaches()
-  return { payslip: data }
+export async function addPayItems(kind: PayItemKind, items: { worker_id: string; amount: number }[], date: string, notes: string, userId: string): Promise<Result> {
+  if (!PAY_ITEM_TABLE[kind]) return { error: 'Choose a bonus or a deduction.' }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { error: 'Please pick a date.' }
+  if (!items.length || items.some(i => !(i.amount > 0))) return { error: 'Enter an amount above zero.' }
+
+  const supabase = await createClient()
+  const locked = await whyLocked(supabase, items.map(i => i.worker_id), date)
+  if (locked) return { error: locked }
+  const { error } = await supabase
+    .from(PAY_ITEM_TABLE[kind])
+    .insert(items.map(i => ({ worker_id: i.worker_id, amount: cents(i.amount), entry_date: date, notes, created_by: userId })))
+  return done(error)
+}
+
+export async function deletePayItem(kind: PayItemKind, id: string): Promise<Result> {
+  const supabase = await createClient()
+  const table = PAY_ITEM_TABLE[kind]
+  const { data: item } = await supabase.from(table).select('worker_id, entry_date').eq('id', id).maybeSingle()
+  if (!item) return { error: 'It has already been removed.' }
+  const locked = await whyLocked(supabase, [item.worker_id], item.entry_date)
+  if (locked) return { error: locked }
+  const { data, error } = await supabase.from(table).delete().eq('id', id).select('id')
+  // A delete the database refuses comes back as no rows rather than an error.
+  if (!error && !data.length) return { error: 'Only an admin or the person who added it can remove this.' }
+  return done(error)
+}
+
+// ── Payslips ──────────────────────────────────────────────────────────────────
+
+/** Everything on a draft except its id, ready to save. */
+function toRow(p: Payslip) {
+  const row: Partial<Payslip> = { ...p }
+  delete row.id
+  delete row.signature_data
+  return row
+}
+
+/**
+ * Saves these workers' pay as final. `total` is what the approver saw: if
+ * someone has logged something since, nothing is approved and they look again.
+ */
+export async function approvePayslips(month: number, year: number, seen: { worker_id: string; total: number }[]): Promise<Result> {
+  const supabase = await createClient()
+  const data = await loadMonth(supabase, month, year)
+  if ('error' in data) return { error: data.error }
+
+  const rows: Payslip[] = []
+  const changed: string[] = []
+  for (const { worker_id, total } of seen) {
+    const p = data.payslips.find(x => x.worker_id === worker_id)
+    if (!p || progressOf(p).approved) continue
+    if (Math.abs(p.total_salary - total) >= 0.005) changed.push(p.worker_name)
+    if (p.total_salary < 0) return { error: `${p.worker_name}'s deductions are more than their pay. Lower them first.` }
+    rows.push(p)
+  }
+  if (changed.length) return { error: `Pay has just changed for ${changed.join(', ')}. Check the new amount, then approve again.` }
+  if (!rows.length) return { error: 'These are already approved.' }
+
+  const approved_at = new Date().toISOString()
+  const { error } = await supabase.from('salary_payslips').upsert(rows.map(p => ({ ...toRow(p), approved_at })), { onConflict: 'worker_id,month,year' })
+  return done(error)
+}
+
+/** For someone who joined or left partway: fewer days, so less basic and less daily overtime. */
+export async function setWorkingDays(workerId: string, month: number, year: number, days: number): Promise<Result> {
+  if (!Number.isInteger(days) || days < 1 || days > 31) return { error: 'Enter a whole number of days from 1 to 31.' }
+  const supabase = await createClient()
+  const data = await loadMonth(supabase, month, year)
+  if ('error' in data) return { error: data.error }
+  const worker = data.workers.find(w => w.id === workerId)
+  const current = data.payslips.find(p => p.worker_id === workerId)
+  if (!worker || !current) return { error: 'That worker isn’t on this month’s payroll.' }
+  if (progressOf(current).approved) return { error: 'This payslip is approved. Reopen it first.' }
+  const { error } = await supabase
+    .from('salary_payslips')
+    .upsert(toRow(draftPayslip(worker, month, year, days, data)), { onConflict: 'worker_id,month,year' })
+  return done(error)
+}
+
+/** `paidOn` null undoes it. */
+export async function setPaid(ids: string[], paidOn: string | null): Promise<Result> {
+  if (paidOn !== null && !/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) return { error: 'Please pick the payment date.' }
+  const supabase = await createClient()
+  const { data, error } = await supabase.from('salary_payslips').update({ paid_on: paidOn }).in('id', ids).not('approved_at', 'is', null).select('id')
+  if (!error && data.length < ids.length) return { error: 'Some of these aren’t approved any more. Check the list and try again.' }
+  return done(error)
+}
+
+export async function signPayslip(id: string, signatureData: string): Promise<Result> {
+  if (!signatureData.startsWith('data:image/')) return { error: 'The signature didn’t come through. Please sign again.' }
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from('salary_payslips')
+    .update({ signed_at: new Date().toISOString(), signature_data: signatureData })
+    .eq('id', id)
+    .is('signed_at', null)
+    .not('approved_at', 'is', null)
+    .select('id')
+  if (!error && !data.length) return { error: 'This payslip is already signed, or isn’t approved yet.' }
+  return done(error)
+}
+
+/** Back to a draft for a correction. A copy of the approved payslip is kept. */
+export async function reopenPayslip(id: string, reason: string): Promise<Result> {
+  const supabase = await createClient()
+  const { error } = await supabase.rpc('reopen_payslip', { p_id: id, p_reason: reason })
+  return done(error)
+}
+
+// ── Workers ───────────────────────────────────────────────────────────────────
+
+export type WorkerDetails = { name: string; wp_number: string; bank_account: string; fin_no: string; levy: number; start_date: string | null }
+export type WorkerPay = { basic_salary: number; sunday_ot_multiplier: number }
+
+export async function createWorker(details: WorkerDetails, pay: WorkerPay): Promise<Result> {
+  const supabase = await createClient()
+  const { error } = await supabase.from('workers').insert([{ ...details, ...pay }])
+  return done(error)
+}
+
+/** `pay` applies from `fromMonth` ("2027-01"); earlier months keep the old figures. */
+export async function updateWorker(id: string, details: WorkerDetails, pay?: WorkerPay & { fromMonth: string }): Promise<Result> {
+  const supabase = await createClient()
+  const update: Partial<Worker> & { updated_at: string } = { ...details, updated_at: new Date().toISOString() }
+
+  if (pay) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(pay.fromMonth)) return { error: 'Choose the month the new pay starts.' }
+    const [{ data: worker, error: workerError }, { data: rates, error: ratesError }] = await Promise.all([
+      supabase.from('workers').select('id, basic_salary, sunday_ot_multiplier').eq('id', id).single(),
+      supabase.from('worker_pay_rates').select('worker_id, from_month, basic_salary, sunday_ot_multiplier').eq('worker_id', id),
+    ])
+    if (workerError || ratesError) return { error: (workerError ?? ratesError)!.message }
+
+    const change: PayRate = { worker_id: id, from_month: `${pay.fromMonth}-01`, basic_salary: pay.basic_salary, sunday_ot_multiplier: pay.sunday_ot_multiplier }
+    // The first change also records what the pay was until now.
+    const first: PayRate[] = rates.length ? [] : [{ worker_id: id, from_month: FIRST_MONTH, basic_salary: Number(worker.basic_salary), sunday_ot_multiplier: Number(worker.sunday_ot_multiplier) }]
+    const { error } = await supabase.from('worker_pay_rates').upsert([...first, change], { onConflict: 'worker_id,from_month' })
+    if (error) return { error: error.message }
+
+    // The worker's own record holds what they earn today.
+    const [year, month] = todayInBusinessTz().split('-').map(Number)
+    const now = payRateFor(worker, [...(rates as PayRate[]).filter(r => r.from_month !== change.from_month), ...first, change], month, year)
+    update.basic_salary = now.basic
+    update.sunday_ot_multiplier = now.sundayMultiplier
+  }
+
+  const { error } = await supabase.from('workers').update(update).eq('id', id)
+  return done(error)
+}
+
+/** Kept on record for past payslips; just not on the payroll any more. */
+export async function setWorkerActive(id: string, active: boolean): Promise<Result> {
+  const supabase = await createClient()
+  const { error } = await supabase.from('workers').update({ is_active: active, updated_at: new Date().toISOString() }).eq('id', id)
+  return done(error)
 }

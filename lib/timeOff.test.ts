@@ -1,35 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatDays, timeOffProblem } from "@/lib/timeOff";
+import { datesBetween, formatDay, formatDays, isSunday, monthDates, workingDates } from "@/lib/timeOff";
 
-const at = (entry_date: string, days: number) => ({ entry_date, days });
-
-test("ordinary leave and half days are fine", () => {
-  assert.equal(timeOffProblem(at("2026-11-02", 3), []), null);
-  assert.equal(timeOffProblem(at("2026-11-02", 0.5), [at("2026-11-02", 0.5)]), null);
-  assert.equal(timeOffProblem(at("2026-11-05", 1), [at("2026-11-02", 3)]), null);
+test("leave skips Sundays and can run into the next month", () => {
+  assert.deepEqual(workingDates("2026-11-27", "2026-12-01"), ["2026-11-27", "2026-11-28", "2026-11-30", "2026-12-01"]);
+  assert.deepEqual(workingDates("2026-12-13", "2026-12-13"), []); // a Sunday
+  assert.equal(isSunday("2026-12-13"), true);
 });
 
-test("the same day can't be taken twice, and Sundays aren't counted", () => {
-  assert.match(timeOffProblem(at("2026-11-04", 1), [at("2026-11-02", 3)])!, /4 Nov/);
-  assert.match(timeOffProblem(at("2026-11-02", 1), [at("2026-11-02", 0.5)])!, /already/);
-  // Sat 7 Nov for 2 days is Sat and Mon.
-  assert.match(timeOffProblem(at("2026-11-09", 1), [at("2026-11-07", 2)])!, /9 Nov/);
+test("missing or backwards dates give nothing", () => {
+  assert.deepEqual([datesBetween("", "2026-12-01"), datesBetween("2026-12-02", "2026-12-01"), datesBetween("2026-13-01", "2026-13-02")], [[], [], []]);
 });
 
-test("leave that runs into the next month has to be split", () => {
-  assert.equal(timeOffProblem(at("2026-11-27", 3), []), null); // Fri, Sat, Mon 30
-  assert.match(timeOffProblem(at("2026-11-27", 4), [])!, /Only 3 working days are left/);
-  assert.match(timeOffProblem(at("2027-01-31", 1), [])!, /Only 0/); // a Sunday, last of the month
-});
-
-test("odd input is refused", () => {
-  for (const days of [0, -1, 0.3, 40, NaN]) assert.ok(timeOffProblem(at("2026-11-02", days), []), String(days));
-  assert.ok(timeOffProblem(at("", 1), []));
-  assert.ok(timeOffProblem(at("2026-13-01", 1), []));
+test("months have the right days", () => {
+  assert.deepEqual([monthDates(12, 2026).length, monthDates(2, 2027).length, monthDates(2, 2028).length], [31, 28, 29]);
+  assert.deepEqual([monthDates(12, 2026)[0], monthDates(12, 2026).at(-1)], ["2026-12-01", "2026-12-31"]);
 });
 
 test("days read naturally", () => {
   assert.deepEqual([0, 0.5, 1, 1.5, 2].map(formatDays), ["0 days", "0.5 day", "1 day", "1.5 days", "2 days"]);
+  assert.equal(formatDay("2026-12-07"), "Mon, 7 Dec");
 });

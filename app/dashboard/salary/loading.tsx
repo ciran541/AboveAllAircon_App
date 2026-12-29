@@ -1,30 +1,18 @@
-/**
- * Next.js loading skeleton for the Salary page.
- * Displayed instantly by the framework while the server component fetches data.
- */
+/** Shown straight away while the month is fetched; same shape as the page. */
 export default function SalaryLoading() {
   return (
-    <div style={{ padding: "24px", maxWidth: "1200px", margin: "0 auto" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 28 }}>
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <div className="skel skel-text-xl" style={{ width: 160 }} />
-          <div className="skel skel-text-sm" style={{ width: 220 }} />
+    <div className="flex flex-1 flex-col" aria-busy="true" aria-label="Loading salary">
+      <div className="flex items-end justify-between border-b border-line bg-surface px-7 pt-5 pb-4">
+        <div className="flex flex-col gap-2">
+          <div className="skel h-6 w-28" />
+          <div className="skel h-4 w-64" />
         </div>
-        <div className="skel" style={{ width: 160, height: 40, borderRadius: 8 }} />
+        <div className="skel h-8 w-56" />
       </div>
-
-      {/* Worker rows with OT/bonus summary */}
-      <div style={{ background: "#fff", borderRadius: 12, border: "1px solid #e8e2d8", overflow: "hidden" }}>
-        {Array.from({ length: 6 }).map((_, i) => (
-          <div key={i} style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 1fr 1fr", gap: 16, alignItems: "center", padding: "16px 20px", borderTop: i === 0 ? "none" : "1px solid #f3f0ea" }}>
-            <div className="skel skel-text" style={{ width: "60%" }} />
-            <div className="skel skel-text-sm" style={{ width: "50%" }} />
-            <div className="skel skel-text-sm" style={{ width: "50%" }} />
-            <div className="skel skel-text-sm" style={{ width: "50%" }} />
-            <div className="skel" style={{ width: 90, height: 30, borderRadius: 8, marginLeft: "auto" }} />
-          </div>
-        ))}
+      <div className="flex flex-col gap-4 px-7 py-6">
+        <div className="skel h-28 w-full rounded-[14px]" />
+        <div className="skel h-96 w-full rounded-[14px]" />
       </div>
     </div>
-  );
+  )
 }

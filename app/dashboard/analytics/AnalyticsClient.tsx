@@ -34,10 +34,11 @@ interface Payslip {
   month: number
   year: number
   total_salary: number
-  basic_salary: number
-  total_ot_amount: number
-  total_bonus: number
+  total_deductions?: number
 }
+
+/** What a worker earned: an advance held back was still paid for their work. */
+const labourCost = (p: Payslip) => Number(p.total_salary || 0) + Number(p.total_deductions || 0)
 
 interface PendingJob {
   id: string
@@ -245,7 +246,7 @@ export default function AnalyticsClient({ jobs, payslips, pendingPaymentJobs, me
     const start = getPeriodStart(period)
     return payslips
       .filter(p => new Date(p.year, p.month - 1, 1) >= start)
-      .reduce((s, p) => s + Number(p.total_salary || 0), 0)
+      .reduce((s, p) => s + labourCost(p), 0)
   }, [payslips, period])
 
   // ── Chart: Current Pipeline (open jobs by stage) ───────────────────────────
@@ -281,7 +282,7 @@ export default function AnalyticsClient({ jobs, payslips, pendingPaymentJobs, me
       .reduce((s, j) => s + Number(j.quoted_amount || 0), 0),
     labour: payslips
       .filter(p => p.year === year && p.month === month)
-      .reduce((s, p) => s + Number(p.total_salary || 0), 0),
+      .reduce((s, p) => s + labourCost(p), 0),
   })), [jobs, payslips])
 
   // ── Win / Loss funnel ───────────────────────────────────────────────────────

@@ -564,19 +564,7 @@ export default function JobDetailClient({
             {stageIndex >= STAGES.indexOf("Quotation Sent") && (
               <>
                 <Button onClick={() => { setDocumentMode("quotation"); setShowInvoiceModal(true); }}>Quotation</Button>
-                <Button
-                  onClick={() => {
-                    if (!job.job_date) {
-                      toast.info("Set the installation date first. It goes on the invoice.");
-                      setShowConfirmJobModal(true);
-                      return;
-                    }
-                    setDocumentMode("invoice");
-                    setShowInvoiceModal(true);
-                  }}
-                >
-                  Invoice
-                </Button>
+                <Button onClick={() => { setDocumentMode("invoice"); setShowInvoiceModal(true); }}>Invoice</Button>
                 {(normalizedStage === "Completed" || job.payment_status === "Paid") && (
                   <Button onClick={() => { setDocumentMode("receipt"); setShowInvoiceModal(true); }}>Receipt</Button>
                 )}

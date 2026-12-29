@@ -1,51 +1,31 @@
-import { createClient } from '@/lib/supabase/server'
+import { cookies } from 'next/headers'
 import { getAuthUser } from '@/lib/auth'
-import { getTimeOffEntries } from '@/app/services/salaryService'
+import { todayInBusinessTz } from '@/lib/appointments'
+import { getPayrollMonth } from '@/app/services/salaryService'
 import SalaryClient from './SalaryClient'
+import { TAB_COOKIE, isTab } from './shared'
 
 export const dynamic = 'force-dynamic'
 
-export default async function SalaryPage() {
-  const authUser = await getAuthUser()
+export default async function SalaryPage({ searchParams }: { searchParams: Promise<{ month?: string | string[] }> }) {
+  const [user, { month: asked }, jar] = await Promise.all([getAuthUser(), searchParams, cookies()])
 
-  // Fetch initial data
-  const supabase = await createClient()
+  const today = todayInBusinessTz()
+  const wanted = typeof asked === 'string' && /^20\d{2}-(0[1-9]|1[0-2])$/.test(asked) ? asked : today.slice(0, 7)
+  const [year, month] = wanted.split('-').map(Number)
 
-  // Default to current month/year
-  const now = new Date()
-  const currentMonth = now.getMonth() + 1
-  const currentYear = now.getFullYear()
-
-  const startDate = `${currentYear}-${String(currentMonth).padStart(2, '0')}-01`
-  const endMonth = currentMonth === 12 ? 1 : currentMonth + 1
-  const endYear = currentMonth === 12 ? currentYear + 1 : currentYear
-  const endDate = `${endYear}-${String(endMonth).padStart(2, '0')}-01`
-
-  const [
-    { data: workers },
-    { data: payslips },
-    { data: otEntries },
-    { data: bonusEntries },
-    { entries: timeOffEntries },
-  ] = await Promise.all([
-    supabase.from('workers').select('*').eq('is_active', true).order('name'),
-    supabase.from('salary_payslips').select('*').eq('month', currentMonth).eq('year', currentYear).order('worker_name'),
-    supabase.from('ot_entries').select('*').gte('entry_date', startDate).lt('entry_date', endDate).order('entry_date'),
-    supabase.from('bonus_entries').select('*').gte('entry_date', startDate).lt('entry_date', endDate).order('entry_date'),
-    getTimeOffEntries(currentMonth, currentYear),
-  ])
+  // Admin and supervisor share a login, so each computer remembers its own tab.
+  const lastTab = jar.get(TAB_COOKIE)?.value
+  const initialTab = isTab(lastTab) ? lastTab : user.role === 'staff' ? 'time' : 'payroll'
 
   return (
     <SalaryClient
-      role={authUser.role}
-      userId={authUser.id}
-      initialWorkers={workers ?? []}
-      initialPayslips={payslips ?? []}
-      initialOtEntries={otEntries ?? []}
-      initialBonusEntries={bonusEntries ?? []}
-      initialTimeOff={timeOffEntries}
-      initialMonth={currentMonth}
-      initialYear={currentYear}
+      isAdmin={user.role === 'admin'}
+      today={today}
+      month={month}
+      year={year}
+      initialTab={initialTab}
+      initial={await getPayrollMonth(month, year)}
     />
   )
 }
