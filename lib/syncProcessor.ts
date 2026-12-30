@@ -42,7 +42,7 @@ const JOB_SYNC_SELECT =
   "id, service_type, notes, source, stage, ac_brand, unit_count, " +
   "visit_date, visit_time, job_date, job_time, second_visit_date, second_visit_time, " +
   "visit_event_id, job_event_id, second_visit_event_id, " +
-  "quoted_amount, labor_cost, deposit_amount, deposit_collected, cv_redeemed, cv_amount, " +
+  "quoted_amount, deposit_amount, deposit_collected, cv_redeemed, cv_amount, " +
   "final_payment_collected, payment_status, engineer_name, created_at, " +
   "customer_name, customer_phone, customer_address, customer_unit_type";
 

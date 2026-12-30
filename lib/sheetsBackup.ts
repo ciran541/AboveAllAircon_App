@@ -13,6 +13,7 @@
  */
 
 import { JOB_STAGES, getStageDisplay } from "@/lib/constants";
+import { balanceOf } from "@/lib/messageTemplates";
 
 const SHEETS_WEBHOOK_URL    = process.env.GOOGLE_SHEETS_BACKUP_URL    ?? "";
 const SHEETS_BACKUP_SECRET  = process.env.GOOGLE_SHEETS_BACKUP_SECRET ?? "";
@@ -28,13 +29,12 @@ const QUALIFIED_FROM = "Site Visit Scheduled";
 const CONFIRMED_FROM = "Job Scheduled";
 
 /** Maps a raw job DB row into a flat, ops-friendly payload. */
-function buildPayload(job: any): Record<string, string> {
-  // Compute remaining balance
-  const quoted = parseFloat(job.quoted_amount ?? job.labor_cost ?? 0) || 0;
+export function buildPayload(job: any): Record<string, string> {
+  const quoted = parseFloat(job.quoted_amount ?? 0) || 0;
   const deposit = parseFloat(job.deposit_amount ?? 0) || 0;
   const cv = parseFloat(job.cv_amount ?? 0) || 0;
-  const finalPaid = job.final_payment_collected ? quoted - deposit - cv : 0;
-  const remaining = Math.max(0, quoted - deposit - cv - finalPaid);
+  // What actually came in, not what was agreed. Rounded so cents stay clean.
+  const remaining = Math.round(balanceOf(job) * 100) / 100;
 
   return {
     job_id: job.id ?? "",
