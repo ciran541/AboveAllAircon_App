@@ -33,6 +33,18 @@ export type Release = {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-30-simpler-documents",
+    title: "Simpler quotations, invoices and receipts",
+    intro: "Same documents and same rules, on a tidier screen. The things you check most are at the top.",
+    roles: ["admin"],
+    steps: [
+      {
+        title: "Simpler quotations, invoices and receipts",
+        body: "Open a job and click Quotation, Invoice or Receipt. Check the amounts and company at the top. For customer details, numbers and dates, materials or terms, click Change on that line.",
+      },
+    ],
+  },
+  {
     id: "2026-12-30-part-payments",
     title: "New: part payments on invoices",
     intro: "Invoices now show how much of the deposit or balance has come in, and what's still to pay.",
@@ -40,7 +52,7 @@ export const RELEASES: Release[] = [
     steps: [
       {
         title: "New: part payments on invoices",
-        body: "Open a job, click Invoice and scroll down to Financials. Fill in the deposit agreed, the deposit received and the balance received. The invoice then shows what came in and what's still to pay.",
+        body: "Open a job and click Invoice. Under Amounts, fill in the deposit agreed, the deposit received and the balance received. The invoice then shows what came in and what's still to pay.",
       },
     ],
   },
@@ -52,7 +64,7 @@ export const RELEASES: Release[] = [
     steps: [
       {
         title: "New: invoices without an installation date",
-        body: "Open a job and click Invoice, even if no date is set yet. The date line is left off. If the job has a date you don't want to show, clear the Installation date box on the invoice.",
+        body: "Open a job and click Invoice, even if no date is set yet. The date line is left off. If the job has a date you don't want to show, click Change next to Number, dates and staff, and clear it.",
       },
     ],
   },
@@ -104,24 +116,24 @@ export const RELEASES: Release[] = [
   {
     id: "2026-12-17-deposit-invoice",
     title: "New: deposit-only invoices",
-    intro: "Open a job, click Invoice and choose Letswork under Payment Company Selection. It asks for the deposit only and says Pending. When the money arrives, click \"Mark as received\".",
+    intro: "Open a job, click Invoice and choose Letswork next to \"Customer pays to\". It asks for the deposit only and says Pending. When the money arrives, click \"Mark as received\".",
     roles: ["admin"],
     steps: [
       {
         title: "New: deposit-only invoices",
-        body: "Open a job, click Invoice and choose Letswork under Payment Company Selection. It asks for the deposit only and says Pending. When the money arrives, click \"Mark as received\".",
+        body: "Open a job, click Invoice and choose Letswork next to \"Customer pays to\". It asks for the deposit only and says Pending. When the money arrives, click \"Mark as received\".",
       },
     ],
   },
   {
     id: "2026-12-16-letswork",
     title: "New: Letswork logo",
-    intro: "Open a job and click Quotation, Invoice or Receipt. Use Logo Selection to switch the logo, and Payment Company Selection to switch the UEN. You can mix them.",
+    intro: "Open a job and click Quotation, Invoice or Receipt. Pick the logo next to \"Logo at the top\" and the UEN next to \"Customer pays to\". You can mix them.",
     roles: ["admin"],
     steps: [
       {
         title: "New: Letswork logo",
-        body: "Open a job and click Quotation, Invoice or Receipt. Use Logo Selection to switch the logo, and Payment Company Selection to switch the UEN. You can mix them.",
+        body: "Open a job and click Quotation, Invoice or Receipt. Pick the logo next to \"Logo at the top\" and the UEN next to \"Customer pays to\". You can mix them.",
       },
     ],
   },

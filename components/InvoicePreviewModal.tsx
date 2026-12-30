@@ -1,24 +1,17 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from 'react';
-import dynamic from 'next/dynamic';
 import { Button } from '@/components/ui/Button';
-import InvoicePDF, { InvoiceData } from './InvoicePDF';
+import { Field, Input, Textarea } from '@/components/ui/Field';
+import { cn } from '@/components/ui/cn';
+import { useToast } from '@/components/ui/Toast';
+import { DocumentPreview, buildPdf } from './DocumentPreview';
+import type { InvoiceData } from './InvoicePDF';
 import { saveJob } from '@/app/actions/jobActions';
 import { useRouter } from 'next/navigation';
 import { depositStatus, depositToAsk, invoiceMoney, sgd } from '@/lib/depositInvoice';
 import type { PayTo } from '@/lib/paynow';
 import { DEPOSIT_TERMS, INSTALLATION_TERMS, suggestedDeposit } from '@/lib/quoteTerms';
-
-const PDFViewer = dynamic(
-  () => import('@react-pdf/renderer').then(mod => mod.PDFViewer),
-  { ssr: false }
-);
-
-const PDFDownloadLink = dynamic(
-  () => import('@react-pdf/renderer').then(mod => mod.PDFDownloadLink),
-  { ssr: false }
-);
 
 interface InvoicePreviewModalProps {
   job: any;
@@ -40,6 +33,7 @@ const textToArr = (text: string) => text.split('\n');
 export default function InvoicePreviewModal({ job, onClose, documentType = 'invoice', quoteDeposit = null, quotePayTo, onUpdateJob }: InvoicePreviewModalProps) {
   const [mounted, setMounted] = useState(false);
   const router = useRouter();
+  const toast = useToast();
 
   const isQuotation = documentType === 'quotation';
   const isReceipt = documentType === 'receipt';
@@ -128,6 +122,8 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
   const [materialsText, setMaterialsText] = useState(() => arrToText(data.materials));
   const [warrantyText, setWarrantyText] = useState(() => arrToText(data.warranty));
 
+  const [standardBalanceTerms] = useState(data.balancePaymentTermsText);
+
   useEffect(() => { setMounted(true); }, []);
 
   // Generic scalar field handler
@@ -194,6 +190,8 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
   const [balanceReceivedText, setBalanceReceivedText] = useState(existingFinalPayment ? String(existingFinalPayment) : '');
   const balanceReceived = Number(balanceReceivedText) || 0;
   const { stillToPay } = invoiceMoney({ payable, agreed: agreedDeposit, depositReceived: data.depositCollected, balanceReceived });
+  /** What the customer owes once this document's amounts are paid. */
+  const owed = canBeDepositOnly ? stillToPay : data.balance;
   const pdfData: InvoiceData = { ...data, depositOnly, depositDue: depositOnly ? depositDue : agreedDeposit, finalPaymentCollected: balanceReceived };
   const markDepositReceived = () =>
     setData(prev => ({ ...prev, depositCollected: depositDue, balance: prev.quotedAmount - depositDue - (prev.cvRedeemed ? prev.cvAmount || 0 : 0) }));
@@ -222,6 +220,9 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
   const key = JSON.stringify(toSave);
   const [openedWith] = useState(key);
   const lastSaved = useRef(key);
+  /** What the job holds now, for the "Saved" note. */
+  const [savedKey, setSavedKey] = useState(key);
+  const [saveFailed, setSaveFailed] = useState(false);
   const changed = useRef(new Set<string>());
   /** The boxes changed since opening (including any changed back). */
   const changedOnly = () => {
@@ -233,12 +234,15 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
 
   useEffect(() => {
     const updates = changedOnly();
-    if (changed.current.size === 0) return;
-    onUpdateJob?.(updates);
-    if (key === lastSaved.current) return;
-    const timer = setTimeout(() => {
+    if (changed.current.size === 0 || key === lastSaved.current) return;
+    const timer = setTimeout(async () => {
       lastSaved.current = key;
-      saveJob({ id: job.id, ...updates }).catch(err => console.error("Auto-save error:", err));
+      // With the save, not on every letter: this redraws the whole job page.
+      onUpdateJob?.(updates);
+      const result = await saveJob({ id: job.id, ...updates }).catch((err) => ({ error: String(err) }));
+      setSaveFailed(!!result?.error);
+      if (result?.error) console.error("Auto-save error:", result.error);
+      else setSavedKey(key);
     }, 1500);
     return () => clearTimeout(timer);
     // onUpdateJob is a new function every render; only the contents matter.
@@ -246,349 +250,245 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
   }, [key, openedWith, job.id]);
 
   const handleClose = () => {
-    // Don't lose the last second of typing.
-    if (key !== lastSaved.current) {
+    // Don't lose the last second of typing, or a save that failed.
+    if (key !== lastSaved.current || saveFailed) {
       lastSaved.current = key;
-      saveJob({ id: job.id, ...changedOnly() }).then(() => router.refresh());
+      const updates = changedOnly();
+      onUpdateJob?.(updates);
+      saveJob({ id: job.id, ...updates })
+        .catch((err) => ({ error: String(err) }))
+        .then((result) => {
+          if (result?.error) toast.error("Your changes to this job weren't saved. Please open it and try again.");
+          router.refresh();
+        });
     } else if (changed.current.size > 0) {
       router.refresh();
     }
     onClose();
   };
 
+  const fileName = `${isReceipt ? 'Receipt' : isQuotation ? 'Quotation' : depositOnly ? 'Deposit_Invoice' : 'Invoice'}_${data.invoiceNo}.pdf`;
+  const [downloading, setDownloading] = useState(false);
+  /** Built from what's in the form now, so it can't be behind the typing. */
+  const download = async () => {
+    setDownloading(true);
+    try {
+      const url = URL.createObjectURL(await buildPdf(pdfData));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (err) {
+      console.error('PDF download failed:', err);
+      toast.error("The PDF couldn't be made. Please try again.");
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   if (!mounted) return null;
 
-  const inputStyle: React.CSSProperties = {
-    width: '100%', padding: 8, border: '1px solid #d9d1c4',
-    borderRadius: 6, fontSize: 13, boxSizing: 'border-box',
-  };
-  const labelStyle: React.CSSProperties = {
-    display: 'block', fontSize: 12, fontWeight: 600,
-    color: '#57504a', marginBottom: 4,
-  };
-  const sectionHeadStyle: React.CSSProperties = {
-    fontSize: 13, fontWeight: 800, color: '#776f65',
-    textTransform: 'uppercase', marginBottom: 0,
-  };
-  const divider = <hr style={{ border: 0, height: 1, background: '#e8e2d8', margin: '8px 0' }} />;
+  const saveNote = saveFailed ? 'Not saved to the job yet' : key !== savedKey ? 'Saving…' : key !== openedWith ? 'Saved to the job' : '';
+
+  const name = isReceipt ? 'Receipt' : isQuotation ? 'Quotation' : 'Invoice';
+  const lines = (list: string[]) => list.filter(l => l.trim()).length;
+  const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  const termsChanged = data.disclaimerText !== INSTALLATION_TERMS || data.depositTermsText !== DEPOSIT_TERMS || data.balancePaymentTermsText !== standardBalanceTerms;
 
   return (
-    <div style={{
-      position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.7)',
-      backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center',
-      justifyContent: 'center', zIndex: 1000, padding: 20,
-    }}>
-      <div style={{
-        background: '#fff', borderRadius: 20, width: '100%', maxWidth: 1400,
-        height: '90vh', display: 'flex', flexDirection: 'column',
-        overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.5)',
-      }}>
+    <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-ink/60 p-5 backdrop-blur-[3px]">
+      <div role="dialog" aria-modal="true" aria-labelledby="document-title" className="flex h-[92vh] w-full max-w-[1400px] flex-col overflow-hidden rounded-2xl bg-surface shadow-lift">
 
-        {/* Header */}
-        <div style={{
-          padding: '16px 24px', borderBottom: '1px solid #e8e2d8',
-          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-          background: '#faf8f5',
-        }}>
-          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#1f1b16' }}>
-            📄 Preview & Edit {isReceipt ? 'Receipt (Fully Paid)' : isQuotation ? 'Quotation' : 'Invoice'}
-          </h2>
-          <div style={{ display: 'flex', gap: 12 }}>
-            <button onClick={handleClose} style={{
-              padding: '8px 16px', borderRadius: 8, border: '1px solid #d9d1c4',
-              background: '#fff', fontWeight: 600, cursor: 'pointer', color: '#57504a',
-            }}>Close</button>
-            <PDFDownloadLink document={<InvoicePDF data={pdfData} />} fileName={`${isReceipt ? 'Receipt' : isQuotation ? 'Quotation' : depositOnly ? 'Deposit_Invoice' : 'Invoice'}_${data.invoiceNo}.pdf`}>
-              {({ loading }) => (
-                <button disabled={loading} style={{
-                  padding: '8px 16px', borderRadius: 8, border: 'none',
-                  background: '#10b981', color: '#fff', fontWeight: 700,
-                  cursor: loading ? 'not-allowed' : 'pointer',
-                }}>
-                  {loading ? 'Generating...' : '⬇ Download PDF'}
-                </button>
-              )}
-            </PDFDownloadLink>
+        <div className="flex items-center justify-between gap-4 border-b border-line px-6 py-4">
+          <div className="min-w-0">
+            <h2 id="document-title" className="truncate text-lg font-semibold tracking-tight text-ink">{name} for {data.customerName || 'this job'}</h2>
+            <p className="mt-0.5 text-[13px] text-ink-muted">Check it on the right, then download.</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <span role="status" className={cn('mr-2 text-[13px]', saveFailed ? 'text-bad' : 'text-ink-muted')}>{saveNote}</span>
+            <Button onClick={handleClose}>Close</Button>
+            <Button variant="primary" onClick={download} loading={downloading}>Download PDF</Button>
           </div>
         </div>
 
-        {/* Body */}
-        <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-
-          {/* ── Left: Editor ── */}
-          <div style={{
-            width: '40%', borderRight: '1px solid #e8e2d8',
-            overflowY: 'auto', padding: 24, background: '#fff',
-          }}>
-            <h3 style={sectionHeadStyle}>Invoice Details</h3>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 14 }}>
-
-              {/* Row 1 */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <div>
-                  <label style={labelStyle}>{isQuotation ? 'Quotation No' : 'Invoice No'}</label>
-                  <input name="invoiceNo" value={data.invoiceNo} onChange={handleChange} style={inputStyle} />
-                </div>
-                <div>
-                  <label style={labelStyle}>Date</label>
-                  <input name="dateStr" value={data.dateStr} onChange={handleChange} style={inputStyle} />
-                </div>
-              </div>
-
-              <div style={{ background: '#f0f9ff', padding: 12, borderRadius: 10, border: '1px solid #bae6fd' }} role="radiogroup" aria-labelledby="logo-choice">
-                <span id="logo-choice" style={labelStyle}>Logo Selection</span>
-                <div style={{ display: 'flex', gap: 20, marginTop: 8 }}>
-                  {(['Above All Aircon', 'Letswork'] as const).map((company) => (
-                    <label key={company} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
-                      <input
-                        type="radio"
-                        name="logoCompany"
-                        value={company}
-                        checked={data.logoCompany === company}
-                        onChange={() => setData(prev => ({ ...prev, logoCompany: company }))}
-                      />
-                      {company}
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div style={{ background: '#f0f9ff', padding: 12, borderRadius: 10, border: '1px solid #bae6fd' }}>
-                <label style={labelStyle}>Payment Company Selection</label>
-                <div style={{ display: 'flex', gap: 20, marginTop: 8 }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
-                    <input 
-                      type="radio" 
-                      name="paymentCompany" 
-                      value="Above All Aircon" 
-                      checked={data.paymentCompany === 'Above All Aircon'} 
-                      onChange={() => setCompany('Above All Aircon')} 
-                    />
-                    Above All Aircon
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
-                    <input 
-                      type="radio" 
-                      name="paymentCompany" 
-                      value="Letswork" 
-                      checked={data.paymentCompany === 'Letswork'} 
-                      onChange={() => setCompany('Letswork')} 
-                    />
-                    Letswork
-                  </label>
-                </div>
-              </div>
+        <div className="flex min-h-0 flex-1">
+          <div className="scroll-quiet w-[40%] min-w-[360px] overflow-y-auto border-r border-line">
+            <div className="flex flex-col gap-6 p-6">
 
               {canBeDepositOnly && (
-                <div className="rounded-[10px] border border-line bg-canvas p-3" role="radiogroup" aria-labelledby="invoice-for">
-                  <span id="invoice-for" style={labelStyle}>What is this invoice for?</span>
-                  <div className="mt-2 flex gap-5">
-                    {([[true, 'Deposit only'], [false, 'Full price and balance']] as const).map(([value, label]) => (
-                      <label key={label} className="flex cursor-pointer items-center gap-1.5 text-[13px]">
-                        <input type="radio" name="depositOnly" checked={depositOnly === value} onChange={() => setData(prev => ({ ...prev, depositOnly: value }))} />
-                        {label}
-                      </label>
-                    ))}
-                  </div>
+                <Choice
+                  label="What is this invoice for?"
+                  name="depositOnly"
+                  value={depositOnly ? 'deposit' : 'full'}
+                  options={[['deposit', 'Deposit only'], ['full', 'Full price and balance']]}
+                  onChange={v => setData(prev => ({ ...prev, depositOnly: v === 'deposit' }))}
+                />
+              )}
+
+              <section className="flex flex-col gap-4">
+                <h3 className="text-sm font-semibold text-ink">Amounts</h3>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-4">
+                  <Field label={depositOnly ? 'Job total ($)' : 'Total ($)'} htmlFor="doc-total" hint={depositOnly ? 'The customer doesn’t see this.' : undefined}>
+                    <Input id="doc-total" name="quotedAmount" type="number" value={data.quotedAmount} onChange={handleChange} />
+                  </Field>
                   {depositOnly && (
-                    <div className="mt-3 flex flex-col gap-3 border-t border-line pt-3">
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label style={labelStyle} htmlFor="deposit-due">Deposit to ask for ($)</label>
-                          <input id="deposit-due" type="number" min={0} step="0.01" value={typedDepositDue ?? depositDue} onChange={(e) => setTypedDepositDue(e.target.value)} style={inputStyle} />
-                        </div>
-                        <div>
-                          <label style={labelStyle} htmlFor="deposit-received">Received so far ($)</label>
-                          <input id="deposit-received" name="depositCollected" type="number" min={0} step="0.01" value={data.depositCollected} onChange={handleChange} style={inputStyle} />
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between gap-3 text-[13px]">
-                        <p role="status">
-                          Status: <strong className={deposit.state === 'paid' ? 'text-good' : 'text-warn'}>{deposit.state === 'paid' ? 'Paid' : deposit.state === 'part' ? `Part paid, ${sgd(deposit.stillToPay)} to go` : 'Pending'}</strong>
-                        </p>
-                        {deposit.state !== 'paid' && depositDue > 0 && <Button size="sm" onClick={markDepositReceived}>Mark as received</Button>}
-                      </div>
-                      <label className="flex cursor-pointer items-center gap-2 text-[13px]">
-                        <input type="checkbox" name="hideJobPrices" checked={!!data.hideJobPrices} onChange={handleChange} />
-                        Hide prices in the job description
-                      </label>
-                    </div>
+                    <>
+                      <Field label="Deposit to ask for ($)" htmlFor="deposit-due">
+                        <Input id="deposit-due" type="number" min={0} step="0.01" value={typedDepositDue ?? depositDue} onChange={e => setTypedDepositDue(e.target.value)} />
+                      </Field>
+                      <Field label="Received so far ($)" htmlFor="deposit-received">
+                        <Input id="deposit-received" name="depositCollected" type="number" min={0} step="0.01" value={data.depositCollected} onChange={handleChange} />
+                      </Field>
+                    </>
+                  )}
+                  {canBeDepositOnly && !depositOnly && (
+                    <Field label="Deposit agreed ($)" htmlFor="deposit-agreed">
+                      <Input id="deposit-agreed" type="number" min={0} step="0.01" value={typedDepositDue ?? (agreedOnOpening || '')} onChange={e => setTypedDepositDue(e.target.value)} placeholder="Same as received" />
+                    </Field>
+                  )}
+                  {!depositOnly && (
+                    <Field label={isQuotation ? 'Deposit to ask for ($)' : 'Deposit received ($)'} htmlFor="deposit-collected">
+                      <Input id="deposit-collected" name="depositCollected" type="number" value={data.depositCollected} onChange={handleChange} />
+                    </Field>
+                  )}
+                  {canBeDepositOnly && !depositOnly && (
+                    <Field label="Balance received ($)" htmlFor="balance-received">
+                      <Input id="balance-received" type="number" min={0} step="0.01" value={balanceReceivedText} onChange={e => setBalanceReceivedText(e.target.value)} placeholder="0" />
+                    </Field>
                   )}
                 </div>
-              )}
 
-              {/* Row 2 */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <div>
-                  <label style={labelStyle}>Attn By (Staff)</label>
-                  <input name="attnBy" value={data.attnBy} onChange={handleChange} style={inputStyle} />
+                <div className="flex flex-col gap-3">
+                  <Check name="cvRedeemed" checked={!!data.cvRedeemed} onChange={handleChange}>SG Climate Voucher used</Check>
+                  {data.cvRedeemed && (
+                    <Field label="Voucher amount ($)" htmlFor="doc-voucher" className="w-1/2 pr-1.5">
+                      <Input id="doc-voucher" name="cvAmount" type="number" value={data.cvAmount} onChange={handleChange} />
+                    </Field>
+                  )}
                 </div>
-                {!isQuotation && (
-                  <div>
-                    <label style={labelStyle} htmlFor="invoice-job-date">Installation date</label>
-                    <input id="invoice-job-date" name="jobDateStr" value={data.jobDateStr} onChange={handleChange} style={inputStyle} />
-                    {!isReceipt && <p className="mt-1 text-xs text-ink-muted">Leave it empty to keep it off the invoice.</p>}
+
+                {depositOnly ? (
+                  <div className={cn('flex min-h-14 items-center justify-between gap-3 rounded-xl px-4 py-2.5', deposit.state === 'paid' ? 'bg-good-soft text-good' : 'bg-warn-soft text-warn')}>
+                    <p role="status" className="text-sm font-semibold">
+                      {deposit.state === 'paid' ? 'Deposit paid' : deposit.state === 'part' ? `Part paid, ${sgd(deposit.stillToPay)} to go` : 'Deposit pending'}
+                    </p>
+                    {deposit.state !== 'paid' && depositDue > 0 && <Button size="sm" onClick={markDepositReceived}>Mark as received</Button>}
+                  </div>
+                ) : (
+                  <div className={cn('flex min-h-14 items-center justify-between rounded-xl px-4 py-2.5', owed > 0 ? 'bg-warn-soft text-warn' : 'bg-good-soft text-good')}>
+                    <span className="text-sm font-semibold">{canBeDepositOnly ? 'Still to pay' : isQuotation ? 'Balance after deposit' : 'Balance'}</span>
+                    <output id="still-to-pay" className="text-lg font-semibold tabular-nums">{sgd(owed)}</output>
                   </div>
                 )}
-              </div>
+              </section>
 
-              {divider}
-              <h3 style={sectionHeadStyle}>Customer Info</h3>
+              <section className="flex flex-col gap-3">
+                <h3 className="text-sm font-semibold text-ink">Company</h3>
+                <Choice inline label="Logo at the top" name="logoCompany" value={data.logoCompany!} options={COMPANIES} onChange={v => setData(prev => ({ ...prev, logoCompany: v }))} />
+                {/* A receipt asks for no payment, so there's nobody to pay. */}
+                {!isReceipt && <Choice inline label="Customer pays to" name="paymentCompany" value={data.paymentCompany!} options={COMPANIES} onChange={setCompany} />}
+              </section>
 
-              <div>
-                <label style={labelStyle}>Name</label>
-                <input name="customerName" value={data.customerName} onChange={handleChange} style={inputStyle} />
-              </div>
-              <div>
-                <label style={labelStyle}>Address</label>
-                <input name="customerAddress" value={data.customerAddress} onChange={handleChange} style={inputStyle} />
-              </div>
-              <div>
-                <label style={labelStyle}>Phone (Hp)</label>
-                <input name="customerPhone" value={data.customerPhone} onChange={handleChange} style={inputStyle} />
-              </div>
-
-              {divider}
-              <h3 style={sectionHeadStyle}>Job Description</h3>
-
-              <div>
-                <label style={labelStyle}>Unit Lines <span style={{ fontWeight: 400, color: '#9c9488' }}>(one per line, shown bold)</span></label>
-                <textarea value={unitsText} onChange={handleUnitsChange} rows={6} style={inputStyle} />
-              </div>
-
-              {divider}
-              <h3 style={sectionHeadStyle}>Materials &amp; Warranty</h3>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <input
-                  type="checkbox"
-                  id="hideMaterialsHeading"
-                  name="hideMaterialsHeading"
-                  checked={data.hideMaterialsHeading}
-                  onChange={handleChange}
-                  style={{ width: 16, height: 16, cursor: 'pointer' }}
-                />
-                <label htmlFor="hideMaterialsHeading" style={{ ...labelStyle, marginBottom: 0, cursor: 'pointer' }}>
-                  Hide &ldquo;Installation with Full Upgraded Materials as below:&rdquo; line
-                </label>
-              </div>
-
-              <div>
-                <label style={labelStyle}>Materials <span style={{ fontWeight: 400, color: '#9c9488' }}>(one per line → bullet points)</span></label>
-                <textarea value={materialsText} onChange={handleMaterialsChange} rows={5} style={inputStyle} />
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <input
-                  type="checkbox"
-                  id="hideWarranty"
-                  name="hideWarranty"
-                  checked={data.hideWarranty}
-                  onChange={handleChange}
-                  style={{ width: 16, height: 16, cursor: 'pointer' }}
-                />
-                <label htmlFor="hideWarranty" style={{ ...labelStyle, marginBottom: 0, cursor: 'pointer' }}>
-                  Hide Warranty section
-                </label>
-              </div>
-
-              <div>
-                <label style={labelStyle}>Warranty <span style={{ fontWeight: 400, color: '#9c9488' }}>(one per line → bullet points)</span></label>
-                <textarea value={warrantyText} onChange={handleWarrantyChange} rows={4} style={inputStyle} />
-              </div>
-
-              {divider}
-              <h3 style={sectionHeadStyle}>Terms &amp; Conditions</h3>
-
-              <div style={{ marginTop: 8 }}>
-                <label style={{ ...labelStyle, color: '#1d4ed8' }}>📋 Deposit &amp; Validity <span style={{ fontWeight: 400, color: '#9c9488' }}>(left column)</span></label>
-                <textarea
-                  value={data.depositTermsText || ''}
-                  onChange={handleDepositTermsChange}
-                  rows={5}
-                  style={{ ...inputStyle, fontSize: 12, lineHeight: '1.5' }}
-                />
-              </div>
-
-              <div style={{ marginTop: 10 }}>
-                <label style={{ ...labelStyle, color: '#0369a1' }}>🔧 Installation Notice <span style={{ fontWeight: 400, color: '#9c9488' }}>(right column)</span></label>
-                <textarea
-                  value={data.disclaimerText || ''}
-                  onChange={handleDisclaimerChange}
-                  rows={10}
-                  style={{ ...inputStyle, fontSize: 12, lineHeight: '1.5' }}
-                />
-              </div>
-
-              {!isQuotation && !isReceipt && !depositOnly && (
-                <div style={{ marginTop: 10, background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 8, padding: 10 }}>
-                  <label style={{ ...labelStyle, color: '#b45309' }}>⚠️ Balance Payment Terms <span style={{ fontWeight: 400, color: '#9c9488' }}>(shown on invoice only)</span></label>
-                  <textarea
-                    value={data.balancePaymentTermsText || ''}
-                    onChange={handleBalancePaymentTermsChange}
-                    rows={8}
-                    style={{ ...inputStyle, fontSize: 12, lineHeight: '1.5' }}
-                  />
-                </div>
-              )}
-
-              <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
-                <input type="checkbox" id="cvRedeemed" name="cvRedeemed" checked={data.cvRedeemed} onChange={handleChange} style={{ width: 16, height: 16, cursor: 'pointer' }} />
-                <label htmlFor="cvRedeemed" style={{ ...labelStyle, marginBottom: 0, cursor: 'pointer' }}>Apply SG Climate Voucher (CV Redeemed)</label>
-              </div>
-
-              {data.cvRedeemed && (
-                <div style={{ marginTop: 12 }}>
-                  <label style={labelStyle}>CV Amount ($)</label>
-                  <input name="cvAmount" type="number" value={data.cvAmount} onChange={handleChange} style={inputStyle} />
-                </div>
-              )}
-
-              {divider}
-              <h3 style={sectionHeadStyle}>Financials</h3>
-              {depositOnly && <p className="text-xs text-ink-muted">For the job only. The customer sees just the deposit on this invoice.</p>}
-              {canBeDepositOnly && !depositOnly && <p className="text-xs text-ink-muted">If only part of the deposit or balance has come in, the invoice shows what was received and what&apos;s still to pay.</p>}
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, paddingBottom: 32 }}>
-                <div>
-                  <label style={labelStyle}>Total Amount ($)</label>
-                  <input name="quotedAmount" type="number" value={data.quotedAmount} onChange={handleChange} style={inputStyle} />
-                </div>
-                {canBeDepositOnly && !depositOnly && (
-                  <div>
-                    <label style={labelStyle} htmlFor="deposit-agreed">Deposit agreed ($)</label>
-                    <input id="deposit-agreed" type="number" min={0} step="0.01" value={typedDepositDue ?? (agreedOnOpening || '')} onChange={(e) => setTypedDepositDue(e.target.value)} placeholder="Same as received" style={inputStyle} />
-                  </div>
-                )}
-                <div>
-                  <label style={labelStyle} htmlFor="deposit-collected">{isQuotation ? 'Deposit ($)' : isReceipt ? 'Deposit Collected ($)' : 'Deposit received ($)'}</label>
-                  <input id="deposit-collected" name="depositCollected" type="number" value={data.depositCollected} onChange={handleChange} style={inputStyle} />
-                </div>
-                {canBeDepositOnly && !depositOnly && (
-                  <div>
-                    <label style={labelStyle} htmlFor="balance-received">Balance received ($)</label>
-                    <input id="balance-received" type="number" min={0} step="0.01" value={balanceReceivedText} onChange={(e) => setBalanceReceivedText(e.target.value)} placeholder="0" style={inputStyle} />
-                  </div>
-                )}
-                <div>
-                  <label style={labelStyle} htmlFor="still-to-pay">{canBeDepositOnly ? 'Still to pay ($)' : 'Balance ($)'}</label>
-                  <input id="still-to-pay" value={canBeDepositOnly ? stillToPay : data.balance} readOnly style={{ ...inputStyle, background: '#f1fdf7', color: '#059669', fontWeight: 700 }} />
-                </div>
-              </div>
-
+              <Field label={<span className="text-sm font-semibold text-ink">Units and description</span>} htmlFor="doc-units" hint="One per line. Leave a line empty for a gap.">
+                <Textarea id="doc-units" value={unitsText} onChange={handleUnitsChange} rows={6} />
+              </Field>
+              {depositOnly && <Check name="hideJobPrices" checked={!!data.hideJobPrices} onChange={handleChange}>Hide prices in the description</Check>}
             </div>
+
+            <div className="border-t border-line">
+              <Fold title="Customer" summary={[data.customerName, data.customerPhone, data.customerAddress].filter(v => v && v !== '-').join(' · ') || 'No details yet'}>
+                <Field label="Name" htmlFor="doc-name"><Input id="doc-name" name="customerName" value={data.customerName} onChange={handleChange} /></Field>
+                <Field label="Phone" htmlFor="doc-phone"><Input id="doc-phone" name="customerPhone" value={data.customerPhone} onChange={handleChange} /></Field>
+                <Field label="Address" htmlFor="doc-address"><Input id="doc-address" name="customerAddress" value={data.customerAddress} onChange={handleChange} /></Field>
+              </Fold>
+
+              <Fold
+                title={isQuotation ? 'Number, date and staff' : 'Number, dates and staff'}
+                summary={[data.invoiceNo, data.dateStr, data.attnBy, ...(canBeDepositOnly ? [data.jobDateStr.trim() ? `Installation ${data.jobDateStr}` : 'No installation date'] : [])].filter(Boolean).join(' · ')}
+              >
+                <div className="grid grid-cols-2 gap-x-3 gap-y-4">
+                  <Field label={isQuotation ? 'Quotation no.' : 'Invoice no.'} htmlFor="doc-no"><Input id="doc-no" name="invoiceNo" value={data.invoiceNo} onChange={handleChange} /></Field>
+                  <Field label="Date" htmlFor="doc-date"><Input id="doc-date" name="dateStr" value={data.dateStr} onChange={handleChange} /></Field>
+                  <Field label="Staff (Attn by)" htmlFor="doc-staff"><Input id="doc-staff" name="attnBy" value={data.attnBy} onChange={handleChange} /></Field>
+                  {canBeDepositOnly && (
+                    <Field label="Installation date" htmlFor="invoice-job-date" hint="Leave it empty to keep it off the invoice.">
+                      <Input id="invoice-job-date" name="jobDateStr" value={data.jobDateStr} onChange={handleChange} />
+                    </Field>
+                  )}
+                </div>
+              </Fold>
+
+              <Fold title="Materials and warranty" summary={`${count(lines(data.materials), 'material')} · ${data.hideWarranty ? 'warranty hidden' : count(lines(data.warranty), 'warranty line')}`}>
+                <Field label="Materials" htmlFor="doc-materials" hint="One per line, shown as bullet points."><Textarea id="doc-materials" value={materialsText} onChange={handleMaterialsChange} rows={5} /></Field>
+                <Check name="hideMaterialsHeading" checked={!!data.hideMaterialsHeading} onChange={handleChange}>Hide the line “Installation with Full Upgraded Materials as below:”</Check>
+                <Field label="Warranty" htmlFor="doc-warranty" hint="One per line, shown as bullet points."><Textarea id="doc-warranty" value={warrantyText} onChange={handleWarrantyChange} rows={4} /></Field>
+                <Check name="hideWarranty" checked={!!data.hideWarranty} onChange={handleChange}>Hide the warranty section</Check>
+              </Fold>
+
+              <Fold title="Terms and conditions" summary={termsChanged ? 'Changed for this document' : 'Standard terms'}>
+                <Field label="Deposit and validity" htmlFor="doc-deposit-terms" hint="Left column."><Textarea id="doc-deposit-terms" value={data.depositTermsText || ''} onChange={handleDepositTermsChange} rows={5} className="text-[13px]" /></Field>
+                <Field label="Installation notice" htmlFor="doc-notice" hint="Right column."><Textarea id="doc-notice" value={data.disclaimerText || ''} onChange={handleDisclaimerChange} rows={10} className="text-[13px]" /></Field>
+                {canBeDepositOnly && !depositOnly && (
+                  <Field label="Balance payment terms" htmlFor="doc-balance-terms" hint="Only shows when Deposit and validity is empty, and always in the standard wording."><Textarea id="doc-balance-terms" value={data.balancePaymentTermsText || ''} onChange={handleBalancePaymentTermsChange} rows={8} className="text-[13px]" /></Field>
+                )}
+              </Fold>
+            </div>
+
+            <p className="px-6 py-5 text-xs leading-relaxed text-ink-muted">
+              Amounts, description, materials, warranty and staff save to the job by themselves{isQuotation ? ', except the deposit' : ''}. Everything else is for this PDF only.
+            </p>
           </div>
 
-          {/* ── Right: PDF Viewer ── */}
-          <div style={{ width: '60%', background: '#d9d1c4', display: 'flex', flexDirection: 'column' }}>
-            <PDFViewer width="100%" height="100%" style={{ border: 'none' }}>
-              <InvoicePDF data={pdfData} />
-            </PDFViewer>
+          <div className="min-w-0 flex-1 bg-surface-muted">
+            <DocumentPreview data={pdfData} title={`${name} preview`} />
           </div>
-
         </div>
       </div>
     </div>
+  );
+}
+
+const COMPANIES = [['Above All Aircon', 'Above All Aircon'], ['Letswork', 'Letswork']] as const;
+
+/** Two or three options side by side; one is always picked. */
+function Choice<T extends string>({ label, name, value, options, onChange, inline }: { inline?: boolean; label: string; name: string; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void }) {
+  return (
+    <div role="radiogroup" aria-label={label} className={inline ? 'flex items-center gap-3' : 'flex flex-col gap-1.5'}>
+      <span className={cn('text-[13px] font-medium text-ink-soft', inline && 'w-32 shrink-0')}>{label}</span>
+      <div className="flex min-w-0 flex-1 rounded-[10px] bg-surface-muted p-1">
+        {options.map(([v, text]) => (
+          <label key={v} className="flex-1 cursor-pointer">
+            <input type="radio" name={name} value={v} checked={value === v} onChange={() => onChange(v)} className="peer sr-only" />
+            <span className="block rounded-lg px-3 py-1.5 text-center text-[13px] font-medium text-ink-soft transition-colors peer-checked:bg-surface peer-checked:font-semibold peer-checked:text-ink peer-checked:shadow-card peer-focus-visible:outline-2 peer-focus-visible:outline-brand">{text}</span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Check({ name, checked, onChange, children }: { name: string; checked: boolean; onChange: (e: React.ChangeEvent<HTMLInputElement>) => void; children: React.ReactNode }) {
+  return (
+    <label className="flex cursor-pointer items-start gap-2 text-[13px] text-ink-soft">
+      <input type="checkbox" name={name} checked={checked} onChange={onChange} className="mt-0.5 size-4 shrink-0 cursor-pointer accent-brand" />
+      <span>{children}</span>
+    </label>
+  );
+}
+
+/** Details that are usually right already: one line to read, open to change. */
+function Fold({ title, summary, children }: { title: string; summary: string; children: React.ReactNode }) {
+  return (
+    <details className="group border-b border-line">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-6 py-3.5 hover:bg-canvas [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold text-ink">{title}</span>
+          <span className="block truncate text-[13px] text-ink-muted group-open:hidden">{summary}</span>
+        </span>
+        <span className="shrink-0 text-[13px] font-medium text-brand"><span className="group-open:hidden">Change</span><span className="hidden group-open:inline">Hide</span></span>
+      </summary>
+      <div className="flex flex-col gap-4 px-6 pt-1 pb-5">{children}</div>
+    </details>
   );
 }

@@ -39,8 +39,9 @@ import { EditableField, SlotField } from "./EditableField";
 import JobHistory, { type TimelineEntry } from "./JobHistory";
 
 // The invoice preview carries the whole PDF renderer (~1.5 MB). It loads on
-// first open instead of with every job page.
-const InvoicePreviewModal = dynamic(() => import("@/components/InvoicePreviewModal"), {
+// first open (or when the pointer nears the buttons) instead of with every job page.
+const loadInvoiceModal = () => import("@/components/InvoicePreviewModal");
+const InvoicePreviewModal = dynamic(loadInvoiceModal, {
   ssr: false,
   loading: () => (
     <div className="fixed inset-0 z-[1200] grid place-items-center bg-ink/40 font-medium text-white">Preparing document…</div>
@@ -562,13 +563,13 @@ export default function JobDetailClient({
               WhatsApp
             </Button>
             {stageIndex >= STAGES.indexOf("Quotation Sent") && (
-              <>
+              <div className="flex flex-wrap items-center gap-2" onPointerEnter={loadInvoiceModal} onFocus={loadInvoiceModal}>
                 <Button onClick={() => { setDocumentMode("quotation"); setShowInvoiceModal(true); }}>Quotation</Button>
                 <Button onClick={() => { setDocumentMode("invoice"); setShowInvoiceModal(true); }}>Invoice</Button>
                 {(normalizedStage === "Completed" || job.payment_status === "Paid") && (
                   <Button onClick={() => { setDocumentMode("receipt"); setShowInvoiceModal(true); }}>Receipt</Button>
                 )}
-              </>
+              </div>
             )}
             {!isClosed && normalizedStage !== "Completed" && (
               <Button variant="ghost" onClick={() => setShowLost(true)}>Mark as lost</Button>
