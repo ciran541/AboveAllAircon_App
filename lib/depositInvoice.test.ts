@@ -5,12 +5,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { depositStatus, depositToAsk, sgd, withoutPrices } from "@/lib/depositInvoice";
+import { depositStatus, depositToAsk, invoiceMoney, sgd, withoutPrices } from "@/lib/depositInvoice";
 
-test("the deposit asked for comes from the online quote first", () => {
-  assert.equal(depositToAsk({ quoteDeposit: 1500, collected: 0, payable: 4180 }), 1500);
-  assert.equal(depositToAsk({ quoteDeposit: null, collected: 1000, payable: 4180 }), 1000);
-  assert.equal(depositToAsk({ quoteDeposit: 0, collected: 0, payable: 4180 }), 1672);
+test("the deposit asked for is the agreed one first", () => {
+  assert.equal(depositToAsk({ agreed: 1500, collected: 0, payable: 4180 }), 1500);
+  assert.equal(depositToAsk({ agreed: null, collected: 1000, payable: 4180 }), 1000);
+  assert.equal(depositToAsk({ agreed: 0, collected: 0, payable: 4180 }), 1672);
 });
 
 test("it stays pending until money comes in", () => {
@@ -20,6 +20,22 @@ test("it stays pending until money comes in", () => {
   assert.equal(depositStatus(1672.4, 1672.4).label, "PAID");
   assert.equal(depositStatus(1672, 2000).stillToPay, 0);
   assert.equal(depositStatus(0, 0).state, "pending");
+});
+
+test("a full invoice shows part payments and what is left", () => {
+  const money = (agreed: number | null, depositReceived: number, balanceReceived: number, payable = 4000) => invoiceMoney({ payable, agreed, depositReceived, balanceReceived });
+  // Nothing in yet, or the whole deposit: no extra lines.
+  assert.deepEqual(money(1600, 0, 0), { deposit: 0, partDeposit: false, balance: 4000, partBalance: false, stillToPay: 4000 });
+  assert.deepEqual(money(1600, 1600, 0), { deposit: 1600, partDeposit: false, balance: 2400, partBalance: false, stillToPay: 2400 });
+  // No agreed amount on record: what came in is the deposit.
+  assert.deepEqual(money(null, 500, 0), { deposit: 500, partDeposit: false, balance: 3500, partBalance: false, stillToPay: 3500 });
+  assert.deepEqual(money(1600, 500, 0), { deposit: 1600, partDeposit: true, balance: 2400, partBalance: false, stillToPay: 3500 });
+  assert.deepEqual(money(1600, 1600, 1000), { deposit: 1600, partDeposit: false, balance: 2400, partBalance: true, stillToPay: 1400 });
+  assert.deepEqual(money(1600, 500, 1000), { deposit: 1600, partDeposit: true, balance: 2400, partBalance: true, stillToPay: 2500 });
+  // Cents add up, and paying too much never shows a minus.
+  assert.equal(money(null, 1672.4, 100.1, 4181).stillToPay, 2408.5);
+  assert.equal(money(1600, 1600, 3000).stillToPay, 0);
+  assert.equal(money(9000, 500, 0).balance, 0);
 });
 
 test("cents show only when there are some", () => {

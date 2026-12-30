@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button';
 import InvoicePDF, { InvoiceData } from './InvoicePDF';
 import { saveJob } from '@/app/actions/jobActions';
 import { useRouter } from 'next/navigation';
-import { depositStatus, depositToAsk, sgd } from '@/lib/depositInvoice';
+import { depositStatus, depositToAsk, invoiceMoney, sgd } from '@/lib/depositInvoice';
 import type { PayTo } from '@/lib/paynow';
 import { DEPOSIT_TERMS, INSTALLATION_TERMS, suggestedDeposit } from '@/lib/quoteTerms';
 
@@ -181,13 +181,20 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
   // As it was on opening: `job` follows the typing here, and recording a part
   // payment must not shrink the deposit being asked for.
   const [collectedOnOpening] = useState(existingDeposit);
-  /** null = follow the online quote, or the usual 40%. */
+  const [agreedOnOpening] = useState(Number(quoteDeposit) || Number(job?.deposit_amount) || 0);
+  const payable = data.quotedAmount - (data.cvRedeemed ? data.cvAmount || 0 : 0);
+  /** null = not typed here: what was agreed before, or on a deposit invoice the usual 40%. */
   const [typedDepositDue, setTypedDepositDue] = useState<string | null>(null);
+  const agreedDeposit = typedDepositDue !== null ? Number(typedDepositDue) || 0 : agreedOnOpening;
   const depositDue = typedDepositDue !== null
-    ? Number(typedDepositDue) || 0
-    : depositToAsk({ quoteDeposit, collected: collectedOnOpening, payable: data.quotedAmount - (data.cvRedeemed ? data.cvAmount || 0 : 0) });
+    ? agreedDeposit
+    : depositToAsk({ agreed: agreedOnOpening, collected: collectedOnOpening, payable });
   const deposit = depositStatus(depositDue, data.depositCollected);
-  const pdfData: InvoiceData = { ...data, depositOnly, depositDue };
+  /** Paid after the deposit; kept as typed so that decimals can be entered. */
+  const [balanceReceivedText, setBalanceReceivedText] = useState(existingFinalPayment ? String(existingFinalPayment) : '');
+  const balanceReceived = Number(balanceReceivedText) || 0;
+  const { stillToPay } = invoiceMoney({ payable, agreed: agreedDeposit, depositReceived: data.depositCollected, balanceReceived });
+  const pdfData: InvoiceData = { ...data, depositOnly, depositDue: depositOnly ? depositDue : agreedDeposit, finalPaymentCollected: balanceReceived };
   const markDepositReceived = () =>
     setData(prev => ({ ...prev, depositCollected: depositDue, balance: prev.quotedAmount - depositDue - (prev.cvRedeemed ? prev.cvAmount || 0 : 0) }));
 
@@ -199,6 +206,12 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
     quoted_amount: data.quotedAmount,
     // On a quotation this box is the deposit being asked for, not received.
     ...(isQuotation ? {} : { deposit_collected: data.depositCollected }),
+    ...(canBeDepositOnly ? { final_payment_collected: balanceReceived } : {}),
+    // Without the agreed deposit, a part payment would look like the whole of it
+    // next time. An online quote already has it.
+    ...(canBeDepositOnly && !quoteDeposit && (typedDepositDue !== null || (depositOnly && data.depositCollected !== collectedOnOpening))
+      ? { deposit_amount: depositDue }
+      : {}),
     cv_redeemed: Boolean(data.cvRedeemed),
     ...(data.cvRedeemed ? { cv_amount: data.cvAmount } : {}),
     quotation_breakdown: arrToText(data.units),
@@ -535,19 +548,32 @@ export default function InvoicePreviewModal({ job, onClose, documentType = 'invo
               {divider}
               <h3 style={sectionHeadStyle}>Financials</h3>
               {depositOnly && <p className="text-xs text-ink-muted">For the job only. The customer sees just the deposit on this invoice.</p>}
+              {canBeDepositOnly && !depositOnly && <p className="text-xs text-ink-muted">If only part of the deposit or balance has come in, the invoice shows what was received and what&apos;s still to pay.</p>}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, paddingBottom: 32 }}>
                 <div>
                   <label style={labelStyle}>Total Amount ($)</label>
                   <input name="quotedAmount" type="number" value={data.quotedAmount} onChange={handleChange} style={inputStyle} />
                 </div>
+                {canBeDepositOnly && !depositOnly && (
+                  <div>
+                    <label style={labelStyle} htmlFor="deposit-agreed">Deposit agreed ($)</label>
+                    <input id="deposit-agreed" type="number" min={0} step="0.01" value={typedDepositDue ?? (agreedOnOpening || '')} onChange={(e) => setTypedDepositDue(e.target.value)} placeholder="Same as received" style={inputStyle} />
+                  </div>
+                )}
                 <div>
-                  <label style={labelStyle}>{isQuotation ? 'Deposit ($)' : 'Deposit Collected ($)'}</label>
-                  <input name="depositCollected" type="number" value={data.depositCollected} onChange={handleChange} style={inputStyle} />
+                  <label style={labelStyle} htmlFor="deposit-collected">{isQuotation ? 'Deposit ($)' : isReceipt ? 'Deposit Collected ($)' : 'Deposit received ($)'}</label>
+                  <input id="deposit-collected" name="depositCollected" type="number" value={data.depositCollected} onChange={handleChange} style={inputStyle} />
                 </div>
+                {canBeDepositOnly && !depositOnly && (
+                  <div>
+                    <label style={labelStyle} htmlFor="balance-received">Balance received ($)</label>
+                    <input id="balance-received" type="number" min={0} step="0.01" value={balanceReceivedText} onChange={(e) => setBalanceReceivedText(e.target.value)} placeholder="0" style={inputStyle} />
+                  </div>
+                )}
                 <div>
-                  <label style={labelStyle}>Balance ($)</label>
-                  <input value={data.balance} readOnly style={{ ...inputStyle, background: '#f1fdf7', color: '#059669', fontWeight: 700 }} />
+                  <label style={labelStyle} htmlFor="still-to-pay">{canBeDepositOnly ? 'Still to pay ($)' : 'Balance ($)'}</label>
+                  <input id="still-to-pay" value={canBeDepositOnly ? stillToPay : data.balance} readOnly style={{ ...inputStyle, background: '#f1fdf7', color: '#059669', fontWeight: 700 }} />
                 </div>
               </div>
 

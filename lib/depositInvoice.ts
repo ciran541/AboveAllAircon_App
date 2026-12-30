@@ -9,9 +9,27 @@ import { suggestedDeposit } from "@/lib/quoteTerms";
 
 const cents = (n: unknown) => Math.round((Number(n) || 0) * 100);
 
-/** The deposit to ask for: what the online quote says, else what came in, else the usual 40%. */
-export function depositToAsk({ quoteDeposit, collected, payable }: { quoteDeposit?: number | null; collected: number; payable: number }): number {
-  return Number(quoteDeposit) || collected || suggestedDeposit(payable);
+/** The deposit to ask for: what was agreed (online quote or typed in), else what came in, else the usual 40%. */
+export function depositToAsk({ agreed, collected, payable }: { agreed?: number | null; collected: number; payable: number }): number {
+  return Number(agreed) || collected || suggestedDeposit(payable);
+}
+
+/**
+ * The amounts on a full invoice. A deposit that has only partly come in shows
+ * the agreed amount with what was received under it; otherwise the deposit is
+ * simply what was collected. `payable` is the total less any voucher.
+ */
+export function invoiceMoney({ payable, agreed, depositReceived, balanceReceived }: { payable: number; agreed?: number | null; depositReceived: number; balanceReceived: number }) {
+  const [total, asked, first, later] = [payable, agreed, depositReceived, balanceReceived].map(cents);
+  const partDeposit = first > 0 && Math.min(asked, total) > first;
+  const deposit = partDeposit ? Math.min(asked, total) : first;
+  return {
+    deposit: deposit / 100,
+    partDeposit,
+    balance: Math.max(0, total - deposit) / 100,
+    partBalance: later > 0,
+    stillToPay: Math.max(0, total - first - later) / 100,
+  };
 }
 
 export type DepositStatus = { state: "pending" | "part" | "paid"; label: string; stillToPay: number };

@@ -33,6 +33,18 @@ export type Release = {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-30-part-payments",
+    title: "New: part payments on invoices",
+    intro: "Invoices now show how much of the deposit or balance has come in, and what's still to pay.",
+    roles: ["admin"],
+    steps: [
+      {
+        title: "New: part payments on invoices",
+        body: "Open a job, click Invoice and scroll down to Financials. Fill in the deposit agreed, the deposit received and the balance received. The invoice then shows what came in and what's still to pay.",
+      },
+    ],
+  },
+  {
     id: "2026-12-29-invoice-no-date",
     title: "New: invoices without an installation date",
     intro: "You can now make an invoice before the installation date is set.",

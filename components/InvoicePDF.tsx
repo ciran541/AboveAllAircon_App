@@ -1,7 +1,7 @@
 import React from 'react';
 import { Page, Text, View, Document, StyleSheet, Image } from '@react-pdf/renderer';
 
-import { depositStatus, sgd, withoutPrices } from '@/lib/depositInvoice';
+import { depositStatus, invoiceMoney, sgd, withoutPrices } from '@/lib/depositInvoice';
 
 const BLUE = '#7bc7fb';
 const BLACK = '#000000';
@@ -414,7 +414,7 @@ export interface InvoiceData {
   logoCompany?: 'Above All Aircon' | 'Letswork';
   /** Invoice for the deposit alone: no full price, no balance. */
   depositOnly?: boolean;
-  depositDue?: number;       // The deposit being asked for (depositCollected is what came in)
+  depositDue?: number;       // The deposit agreed or asked for (depositCollected is what came in)
   hideJobPrices?: boolean;   // Deposit invoices: take prices out of the description
   hideMaterialsHeading?: boolean;
   hideWarranty?: boolean;    // When true: omits the whole Warranty section (heading + bullets)
@@ -459,17 +459,28 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
   const status = depositStatus(depositDue, data.depositCollected);
   const clean = (lines: string[]) => (depositOnly && data.hideJobPrices ? withoutPrices(lines) : lines);
 
-  const formattedDeposit = `S$${data.depositCollected.toFixed(0)}`;
+  // A normal invoice: the full price, what has come in, and what's left.
+  const plainInvoice = !data.isQuotation && !data.fullyPaid;
+  const money = invoiceMoney({
+    payable: data.quotedAmount - (data.cvRedeemed ? data.cvAmount || 0 : 0),
+    agreed: data.depositDue,
+    depositReceived: data.depositCollected,
+    balanceReceived: data.finalPaymentCollected || 0,
+  });
+  const partPaid = plainInvoice && (money.partDeposit || money.partBalance);
+
+  const formattedDeposit = plainInvoice ? sgd(money.deposit) : `S$${data.depositCollected.toFixed(0)}`;
   const depositLabel = data.isQuotation
     ? formattedDeposit
-    : (data.depositCollected > 0 ? `${formattedDeposit}\nCollected` : formattedDeposit);
+    : (data.depositCollected > 0 && !(plainInvoice && money.partDeposit) ? `${formattedDeposit}\nCollected` : formattedDeposit);
 
   // For fully-paid receipts, balance displayed is always $0
   const displayBalance = data.fullyPaid ? 0 : data.balance;
+  const dueBg = !data.isQuotation && !partPaid ? styles.balanceBg : {};
 
   return (
     <Document>
-      <Page size="A4" style={styles.page} wrap={false}>
+      <Page size="A4" style={styles.page} wrap={partPaid}>
 
         {/* ── PAID WATERMARK (only on fully-paid receipts) ── */}
         {data.fullyPaid && (
@@ -618,7 +629,7 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
           </View>
 
           {/* Totals */}
-          <View style={styles.totalsRow}>
+          <View style={styles.totalsRow} wrap={false}>
             <View style={styles.totalsLeftCell}>
               {depositOnly && status.state === 'paid' && (
                 <View style={{ alignItems: 'center', justifyContent: 'center', flex: 1 }}>
@@ -671,7 +682,7 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
             <View style={styles.totalsRightCol}>
               <View style={styles.totalLine}>
                 <Text style={styles.totalLabelCell}>Total</Text>
-                <Text style={styles.totalValueCell}>S${data.quotedAmount.toFixed(0)}</Text>
+                <Text style={styles.totalValueCell}>{plainInvoice ? sgd(data.quotedAmount) : `S$${data.quotedAmount.toFixed(0)}`}</Text>
               </View>
               {data.cvRedeemed && (
                 <View style={styles.totalLine}>
@@ -685,6 +696,12 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
                 <Text style={[styles.totalLabelCell, data.isQuotation ? styles.balanceBg : {}]}>Deposit</Text>
                 <Text style={[styles.totalValueCell, data.isQuotation ? styles.balanceBg : {}]}>{depositLabel}</Text>
               </View>
+              {plainInvoice && money.partDeposit && (
+                <View style={styles.totalLine}>
+                  <Text style={styles.totalLabelCell}>Received</Text>
+                  <Text style={styles.totalValueCell}>{sgd(data.depositCollected)}</Text>
+                </View>
+              )}
               {data.fullyPaid && (data.finalPaymentCollected || 0) > 0 && (
                 <View style={styles.totalLine}>
                   <Text style={[styles.totalLabelCell, styles.balanceBg]}>Final Payment{`\n`}Collected</Text>
@@ -700,10 +717,22 @@ const InvoicePDF: React.FC<InvoicePDFProps> = ({ data }) => {
                 </View>
               ) : (
                 <View style={styles.totalLine}>
-                  <Text style={[styles.totalLabelCell, !data.isQuotation ? styles.balanceBg : {}]}>Balance</Text>
-                  <Text style={[styles.totalValueCell, !data.isQuotation ? styles.balanceBg : {}]}>
-                    S${displayBalance.toFixed(0)}
+                  <Text style={[styles.totalLabelCell, dueBg]}>Balance</Text>
+                  <Text style={[styles.totalValueCell, dueBg]}>
+                    {plainInvoice ? sgd(money.balance) : `S$${displayBalance.toFixed(0)}`}
                   </Text>
+                </View>
+              )}
+              {plainInvoice && money.partBalance && (
+                <View style={styles.totalLine}>
+                  <Text style={styles.totalLabelCell}>Received</Text>
+                  <Text style={styles.totalValueCell}>{sgd(data.finalPaymentCollected || 0)}</Text>
+                </View>
+              )}
+              {partPaid && (
+                <View style={styles.totalLine}>
+                  <Text style={[styles.totalLabelCell, styles.balanceBg]}>Still to pay</Text>
+                  <Text style={[styles.totalValueCell, styles.balanceBg]}>{sgd(money.stillToPay)}</Text>
                 </View>
               )}
             </View>

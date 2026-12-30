@@ -21,6 +21,7 @@ export const FIELD_LABELS: Record<string, string> = {
   ac_brand: "AC brand",
   unit_count: "Number of units",
   quoted_amount: "Quoted amount",
+  deposit_amount: "Deposit agreed",
   deposit_collected: "Deposit collected",
   final_payment_collected: "Final payment collected",
   cv_redeemed: "Climate voucher redeemed",
